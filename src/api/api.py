@@ -300,15 +300,29 @@ def model_info(model: LoadedModel = Depends(get_model)) -> ModelInfoResponse:
 
 
 def summarize_with_cloud(text: str) -> str | None:
-    """Request a summary from the configured cloud service in the Virtech."""
+    """
+    Request a summary from the configured cloud service in the Virtech.
+
+    The request is authenticated with the ``X-API-Key`` header set to ``ADMIN_API_KEY``.
+
+    Args:
+        text: Message to summarize.
+
+    Returns:
+        The summary, or ``None`` if the service is not configured or the request fails.
+    """
     if not CLOUD_SUMMARIZATION_URL:
         logger.warning("Cloud summarization URL is not configured")
+        return None
+    if not ADMIN_API_KEY:
+        logger.warning("Cloud summarization API key is not configured")
         return None
 
     try:
         response = httpx.post(
             CLOUD_SUMMARIZATION_URL,
             json={"text": text},
+            headers={"X-API-Key": ADMIN_API_KEY},
             timeout=CLOUD_CALLS_TIMEOUT,
         )
         response.raise_for_status()

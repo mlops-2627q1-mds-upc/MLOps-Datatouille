@@ -219,6 +219,7 @@ def test_predict_cloud_directly(client: TestClient, summary_calls: None) -> None
     api.httpx.post.assert_called_once_with(
         CLOUD_URL,
         json={"text": CONTACT_MESSAGE},
+        headers=ADMIN,
         timeout=CLOUD_CALLS_TIMEOUT,
     )
 
@@ -382,8 +383,22 @@ def test_summarize_cloud_directly(client: TestClient, summary_calls: None) -> No
     assert response.json() == {"summary": "Cloud summary"}
     api.genai.Client.assert_not_called()
     api.httpx.post.assert_called_once_with(
-        CLOUD_URL, json={"text": CONTACT_MESSAGE}, timeout=CLOUD_CALLS_TIMEOUT
+        CLOUD_URL, json={"text": CONTACT_MESSAGE}, headers=ADMIN, timeout=CLOUD_CALLS_TIMEOUT
     )
+
+
+def test_summarize_cloud_skipped_without_api_key(
+    client: TestClient,
+    summary_calls: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without ADMIN_API_KEY the cloud service is not called and no summary is returned."""
+    monkeypatch.setattr(api, "ADMIN_API_KEY", None)
+    response = client.post("/summarize?cloud=true", json={"text": CONTACT_MESSAGE})
+    assert response.status_code == 502
+    api.httpx.post.assert_not_called()
+    assert "Cloud summarization API key is not configured" in caplog.text
 
 
 @pytest.mark.parametrize(
