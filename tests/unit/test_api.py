@@ -454,7 +454,7 @@ def test_gemini_failure_falls_back_to_cloud(
     assert response.status_code == 200
     assert "Cloud summary" in response.text
     api.httpx.post.assert_called_once_with(
-        CLOUD_URL, json={"text": CONTACT_MESSAGE}, timeout=CLOUD_CALLS_TIMEOUT
+        CLOUD_URL, json={"text": CONTACT_MESSAGE}, headers=ADMIN, timeout=CLOUD_CALLS_TIMEOUT
     )
 
 
