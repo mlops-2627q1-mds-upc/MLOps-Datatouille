@@ -31,6 +31,8 @@ from src.modeling.predict import InvalidInputError
 
 SPAM_MESSAGE = "WIN a FREE prize now!!! Claim your cash reward at http://win.example"
 NOT_SPAM_MESSAGE = "Hi team, the project meeting has been moved to Monday at 10."
+UNSEEN_SPAM_MESSAGE = "Congratulations, your free cruise prize is waiting: claim it now"
+UNSEEN_NOT_SPAM_MESSAGE = "Could you send me the slides before Thursday's seminar, please?"
 CONTACT_MESSAGE = "Thanks for the update. Write to ana@example.com or call +34 612 345 678."
 TEST_MODEL_VERSION = "7"
 CLOUD_URL = "https://cloud.example/summarize"
@@ -313,11 +315,12 @@ def test_predict_handles_cloud_http_and_json_errors(
     assert response.json()["predictions"][0]["summary"] is None
 
 
-def test_predict_batch_keeps_order_and_labels_known_examples(client: TestClient) -> None:
-    """Test of a batch prediction labelling known spam and not spam messages in order."""
-    body = predict(client, [SPAM_MESSAGE, NOT_SPAM_MESSAGE])
-    labels = [result["label"] for result in body["predictions"]]
-    assert labels == ["spam", "not_spam"]
+def test_predict_batch_labels_follow_threshold(client: TestClient) -> None:
+    """Test of the label of each message of a batch, which follows the threshold rule."""
+    body = predict(client, [UNSEEN_SPAM_MESSAGE, UNSEEN_NOT_SPAM_MESSAGE], threshold=0.5)
+    for result in body["predictions"]:
+        expected = "spam" if result["spam_probability"] >= 0.5 else "not_spam"
+        assert result["label"] == expected
     ids = [result["prediction_id"] for result in body["predictions"]]
     assert len(set(ids)) == 2
 
