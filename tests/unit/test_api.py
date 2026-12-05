@@ -35,6 +35,8 @@ TEST_MODEL_VERSION = "7"
 CLOUD_URL = "https://cloud.example/summarize"
 ADMIN_KEY = "test-admin-key"
 ADMIN = {"X-API-Key": ADMIN_KEY}
+CLOUD_KEY = "test-cloud-key"
+CLOUD_HEADERS = {"X-API-Key": CLOUD_KEY}
 
 
 @pytest.fixture(scope="module")
@@ -72,6 +74,7 @@ def client(spam_pipeline: Pipeline, db_path: Path) -> Iterator[TestClient]:
         patch.setattr(api.genai, "Client", MagicMock(return_value=gemini))
         patch.setattr(api, "CLOUD_SUMMARIZATION_URL", CLOUD_URL)
         patch.setattr(api, "ADMIN_API_KEY", ADMIN_KEY)
+        patch.setattr(api, "CLOUD_API_KEY", CLOUD_KEY)
         cloud_response = httpx.Response(
             200,
             json={"summary": "Cloud summary", "latency": 1.0},
@@ -219,7 +222,7 @@ def test_predict_cloud_directly(client: TestClient, summary_calls: None) -> None
     api.httpx.post.assert_called_once_with(
         CLOUD_URL,
         json={"text": CONTACT_MESSAGE},
-        headers=ADMIN,
+        headers=CLOUD_HEADERS,
         timeout=CLOUD_CALLS_TIMEOUT,
     )
 
@@ -383,18 +386,21 @@ def test_summarize_cloud_directly(client: TestClient, summary_calls: None) -> No
     assert response.json() == {"summary": "Cloud summary"}
     api.genai.Client.assert_not_called()
     api.httpx.post.assert_called_once_with(
-        CLOUD_URL, json={"text": CONTACT_MESSAGE}, headers=ADMIN, timeout=CLOUD_CALLS_TIMEOUT
+        CLOUD_URL,
+        json={"text": CONTACT_MESSAGE},
+        headers=CLOUD_HEADERS,
+        timeout=CLOUD_CALLS_TIMEOUT,
     )
 
 
-def test_summarize_cloud_skipped_without_api_key(
+def test_summarize_cloud_skipped_without_cloud_api_key(
     client: TestClient,
     summary_calls: None,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Without ADMIN_API_KEY the cloud service is not called and no summary is returned."""
-    monkeypatch.setattr(api, "ADMIN_API_KEY", None)
+    """Without CLOUD_API_KEY the cloud service is not called and no summary is returned."""
+    monkeypatch.setattr(api, "CLOUD_API_KEY", None)
     response = client.post("/summarize?cloud=true", json={"text": CONTACT_MESSAGE})
     assert response.status_code == 502
     api.httpx.post.assert_not_called()
@@ -454,7 +460,10 @@ def test_gemini_failure_falls_back_to_cloud(
     assert response.status_code == 200
     assert "Cloud summary" in response.text
     api.httpx.post.assert_called_once_with(
-        CLOUD_URL, json={"text": CONTACT_MESSAGE}, headers=ADMIN, timeout=CLOUD_CALLS_TIMEOUT
+        CLOUD_URL,
+        json={"text": CONTACT_MESSAGE},
+        headers=CLOUD_HEADERS,
+        timeout=CLOUD_CALLS_TIMEOUT,
     )
 
 

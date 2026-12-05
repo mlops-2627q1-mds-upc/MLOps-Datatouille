@@ -31,3 +31,6 @@ CLOUD_CALLS_TIMEOUT = 30.0
 # Key required in the X-API-Key header by the CRUD endpoints of /predictions and /feedback.
 # When it is not set, those endpoints are disabled (503).
 ADMIN_API_KEY = os.getenv("ADMIN_API_KEY")
+
+# Key sent in the X-API-Key header to the cloud summarization service (Virtech).
+CLOUD_API_KEY = os.getenv("CLOUD_API_KEY")

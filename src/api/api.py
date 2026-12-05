@@ -45,6 +45,7 @@ from src.api.settings import (
     ADMIN_API_KEY,
     API_TITLE,
     API_VERSION,
+    CLOUD_API_KEY,
     CLOUD_CALLS_TIMEOUT,
     CLOUD_SUMMARIZATION_URL,
     GEMINI_MODEL,
@@ -303,7 +304,7 @@ def summarize_with_cloud(text: str) -> str | None:
     """
     Request a summary from the configured cloud service in the Virtech.
 
-    The request is authenticated with the ``X-API-Key`` header set to ``ADMIN_API_KEY``.
+    The request is authenticated with the ``X-API-Key`` header set to ``CLOUD_API_KEY``.
 
     Args:
         text: Message to summarize.
@@ -314,7 +315,7 @@ def summarize_with_cloud(text: str) -> str | None:
     if not CLOUD_SUMMARIZATION_URL:
         logger.warning("Cloud summarization URL is not configured")
         return None
-    if not ADMIN_API_KEY:
+    if not CLOUD_API_KEY:
         logger.warning("Cloud summarization API key is not configured")
         return None
 
@@ -322,7 +323,7 @@ def summarize_with_cloud(text: str) -> str | None:
         response = httpx.post(
             CLOUD_SUMMARIZATION_URL,
             json={"text": text},
-            headers={"X-API-Key": ADMIN_API_KEY},
+            headers={"X-API-Key": CLOUD_API_KEY},
             timeout=CLOUD_CALLS_TIMEOUT,
         )
         response.raise_for_status()
