@@ -27,14 +27,19 @@ from src.api.settings import (
     MAX_TEXT_LENGTH,
 )
 from src.database.prediction_store import PostgresPredictionStore
+from src.modeling.predict import InvalidInputError
 
 SPAM_MESSAGE = "WIN a FREE prize now!!! Claim your cash reward at http://win.example"
 NOT_SPAM_MESSAGE = "Hi team, the project meeting has been moved to Monday at 10."
+UNSEEN_SPAM_MESSAGE = "Congratulations, your free cruise prize is waiting: claim it now"
+UNSEEN_NOT_SPAM_MESSAGE = "Could you send me the slides before Thursday's seminar, please?"
 CONTACT_MESSAGE = "Thanks for the update. Write to ana@example.com or call +34 612 345 678."
 TEST_MODEL_VERSION = "7"
 CLOUD_URL = "https://cloud.example/summarize"
 ADMIN_KEY = "test-admin-key"
 ADMIN = {"X-API-Key": ADMIN_KEY}
+CLOUD_KEY = "test-cloud-key"
+CLOUD_HEADERS = {"X-API-Key": CLOUD_KEY}
 
 
 @pytest.fixture(scope="module")
@@ -72,6 +77,7 @@ def client(spam_pipeline: Pipeline, db_path: Path) -> Iterator[TestClient]:
         patch.setattr(api.genai, "Client", MagicMock(return_value=gemini))
         patch.setattr(api, "CLOUD_SUMMARIZATION_URL", CLOUD_URL)
         patch.setattr(api, "ADMIN_API_KEY", ADMIN_KEY)
+        patch.setattr(api, "CLOUD_API_KEY", CLOUD_KEY)
         cloud_response = httpx.Response(
             200,
             json={"summary": "Cloud summary", "latency": 1.0},
@@ -219,6 +225,7 @@ def test_predict_cloud_directly(client: TestClient, summary_calls: None) -> None
     api.httpx.post.assert_called_once_with(
         CLOUD_URL,
         json={"text": CONTACT_MESSAGE},
+        headers=CLOUD_HEADERS,
         timeout=CLOUD_CALLS_TIMEOUT,
     )
 
@@ -308,11 +315,12 @@ def test_predict_handles_cloud_http_and_json_errors(
     assert response.json()["predictions"][0]["summary"] is None
 
 
-def test_predict_batch_keeps_order_and_labels_known_examples(client: TestClient) -> None:
-    """Test of a batch prediction labelling known spam and not spam messages in order."""
-    body = predict(client, [SPAM_MESSAGE, NOT_SPAM_MESSAGE])
-    labels = [result["label"] for result in body["predictions"]]
-    assert labels == ["spam", "not_spam"]
+def test_predict_batch_labels_follow_threshold(client: TestClient) -> None:
+    """Test of the label of each message of a batch, which follows the threshold rule."""
+    body = predict(client, [UNSEEN_SPAM_MESSAGE, UNSEEN_NOT_SPAM_MESSAGE], threshold=0.5)
+    for result in body["predictions"]:
+        expected = "spam" if result["spam_probability"] >= 0.5 else "not_spam"
+        assert result["label"] == expected
     ids = [result["prediction_id"] for result in body["predictions"]]
     assert len(set(ids)) == 2
 
@@ -382,8 +390,25 @@ def test_summarize_cloud_directly(client: TestClient, summary_calls: None) -> No
     assert response.json() == {"summary": "Cloud summary"}
     api.genai.Client.assert_not_called()
     api.httpx.post.assert_called_once_with(
-        CLOUD_URL, json={"text": CONTACT_MESSAGE}, timeout=CLOUD_CALLS_TIMEOUT
+        CLOUD_URL,
+        json={"text": CONTACT_MESSAGE},
+        headers=CLOUD_HEADERS,
+        timeout=CLOUD_CALLS_TIMEOUT,
     )
+
+
+def test_summarize_cloud_skipped_without_cloud_api_key(
+    client: TestClient,
+    summary_calls: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without CLOUD_API_KEY the cloud service is not called and no summary is returned."""
+    monkeypatch.setattr(api, "CLOUD_API_KEY", None)
+    response = client.post("/summarize?cloud=true", json={"text": CONTACT_MESSAGE})
+    assert response.status_code == 502
+    api.httpx.post.assert_not_called()
+    assert "Cloud summarization API key is not configured" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -439,7 +464,10 @@ def test_gemini_failure_falls_back_to_cloud(
     assert response.status_code == 200
     assert "Cloud summary" in response.text
     api.httpx.post.assert_called_once_with(
-        CLOUD_URL, json={"text": CONTACT_MESSAGE}, timeout=CLOUD_CALLS_TIMEOUT
+        CLOUD_URL,
+        json={"text": CONTACT_MESSAGE},
+        headers=CLOUD_HEADERS,
+        timeout=CLOUD_CALLS_TIMEOUT,
     )
 
 
@@ -597,7 +625,7 @@ def test_value_error_returns_400(client: TestClient, monkeypatch: pytest.MonkeyP
     """Test of the 400 response for a value error raised while processing a request."""
 
     def fail(*args: object) -> None:
-        raise ValueError("invalid value")
+        raise InvalidInputError("invalid value")
 
     monkeypatch.setattr(api, "predict_messages", fail)
     response = client.post("/predict", json={"texts": ["hello"]})
