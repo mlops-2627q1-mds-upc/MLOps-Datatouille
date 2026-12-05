@@ -27,6 +27,7 @@ from src.api.settings import (
     MAX_TEXT_LENGTH,
 )
 from src.database.prediction_store import PostgresPredictionStore
+from src.modeling.predict import InvalidInputError
 
 SPAM_MESSAGE = "WIN a FREE prize now!!! Claim your cash reward at http://win.example"
 NOT_SPAM_MESSAGE = "Hi team, the project meeting has been moved to Monday at 10."
@@ -621,7 +622,7 @@ def test_value_error_returns_400(client: TestClient, monkeypatch: pytest.MonkeyP
     """Test of the 400 response for a value error raised while processing a request."""
 
     def fail(*args: object) -> None:
-        raise ValueError("invalid value")
+        raise InvalidInputError("invalid value")
 
     monkeypatch.setattr(api, "predict_messages", fail)
     response = client.post("/predict", json={"texts": ["hello"]})

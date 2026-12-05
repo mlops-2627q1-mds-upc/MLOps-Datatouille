@@ -20,6 +20,11 @@ from sklearn.pipeline import Pipeline
 
 from src.data import preprocess as pp
 
+
+class InvalidInputError(ValueError):
+    """Raised when the messages or the threshold given for prediction are invalid."""
+
+
 RAW_TEXT_COL = "text"
 
 Label = Literal["spam", "not_spam"]
@@ -87,9 +92,9 @@ def predict_messages(
         ValueError: If ``texts`` is empty or ``threshold`` is outside [0, 1].
     """
     if not texts:
-        raise ValueError("At least one message is required.")
+        raise InvalidInputError("At least one message is required.")
     if not 0.0 <= threshold <= 1.0:
-        raise ValueError(f"Threshold must be between 0 and 1, got {threshold}.")
+        raise InvalidInputError(f"Threshold must be between 0 and 1, got {threshold}.")
 
     anonymized = [pp.anonymize_text(text) for text in texts]
     features = build_features(anonymized, pipeline.feature_names_in_)

@@ -59,7 +59,7 @@ from src.database.prediction_store import (
     PostgresPredictionStore,
     PredictionNotFoundError,
 )
-from src.modeling.predict import predict_messages
+from src.modeling.predict import InvalidInputError, predict_messages
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +179,8 @@ app = FastAPI(
 )
 
 
-@app.exception_handler(ValueError)
-async def value_error_handler(request: Request, error: ValueError) -> JSONResponse:
+@app.exception_handler(InvalidInputError)
+async def value_error_handler(request: Request, error: InvalidInputError) -> JSONResponse:
     """
     Return a 400 response for invalid values detected while processing a request.
 
