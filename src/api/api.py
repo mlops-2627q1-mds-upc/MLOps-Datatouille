@@ -24,6 +24,7 @@ from google.genai import errors, types
 import httpx
 import httpx2
 
+from src.api.metrics import PREDICTION_COUNT, metrics_middleware, render_metrics
 from src.api.model_loader import LoadedModel, ModelLoadError, load_production_model
 from src.api.schemas import (
     FeedbackRecordResponse,
@@ -177,6 +178,7 @@ app = FastAPI(
     openapi_tags=TAGS_METADATA,
     lifespan=lifespan,
 )
+app.middleware("http")(metrics_middleware)
 
 
 @app.exception_handler(InvalidInputError)
@@ -282,6 +284,17 @@ def health(request: Request) -> HealthResponse:
         model_name=model.name if model else None,
         model_version=model.version if model else None,
     )
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    """
+    Expose the Prometheus metrics of the API.
+
+    Returns:
+        Metrics in the Prometheus text format.
+    """
+    return render_metrics()
 
 
 @app.get("/model", tags=["Model"], response_model=ModelInfoResponse)
@@ -425,6 +438,8 @@ def predict(
     prediction_ids = store.add_predictions(
         predictions, payload.threshold, model.name, model.version
     )
+    for prediction in predictions:
+        PREDICTION_COUNT.labels(prediction.label).inc()
 
     client = create_gemini_client() if summary and not cloud else None
 
