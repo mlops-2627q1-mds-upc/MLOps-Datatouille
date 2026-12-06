@@ -1,0 +1,10 @@
+# Dependencies of the monitoring job (src/monitoring), isolated from requirements.txt on purpose:
+# alibi-detect pins numpy<2 and numba, which have no wheels for Python 3.13 and would downgrade
+# the numpy 2 of the training and API stack. Use Python 3.12 (see infra/monitoring/Dockerfile).
+alibi-detect==0.13.0
+numpy==1.26.4
+pandas==2.3.3
+prometheus-client==0.26.0
+python-dotenv==1.2.4
+SQLAlchemy>=2.0,<3.0
+psycopg[binary]>=3.2,<4.0
