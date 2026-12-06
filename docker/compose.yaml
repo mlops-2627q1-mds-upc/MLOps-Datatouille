@@ -1,6 +1,25 @@
-# Local run of the API. From the repo root: docker compose -f docker/compose.yaml up --build
+# Local run of the API with its own PostgreSQL. From the repo root: docker compose -f docker/compose.yaml up --build
 # Paths are relative to this file. The model is loaded from the MLflow Registry at startup.
+# The API uses the local `db` service, not the DATABASE_URL of ../.env (the Render database).
+# The credentials below are for this throwaway local database only.
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: imap-db
+    environment:
+      POSTGRES_USER: ${LOCAL_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:-local-dev-only}
+      POSTGRES_DB: ${LOCAL_POSTGRES_DB:-spam}
+    ports:
+      - "127.0.0.1:5432:5432"  # psql and the integration tests from the host
+    volumes:
+      - imap-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build:
       context: ..
@@ -8,6 +27,12 @@ services:
     image: imap-api
     container_name: imap-api
     env_file: ../.env
+    environment:
+      # Takes precedence over the DATABASE_URL of ../.env
+      DATABASE_URL: postgresql://${LOCAL_POSTGRES_USER:-postgres}:${LOCAL_POSTGRES_PASSWORD:-local-dev-only}@db:5432/${LOCAL_POSTGRES_DB:-spam}
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "8080:8080"
     volumes:
@@ -16,3 +41,4 @@ services:
 volumes:
   imap-data:
     name: imap-data  # same volume as the plain `docker run` in the README
+  imap-db-data:
