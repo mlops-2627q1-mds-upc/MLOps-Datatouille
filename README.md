@@ -99,6 +99,9 @@ Pytest tests are standalone (not part of the DVC pipeline):
 # Fast suite: hermetic unit + integration tests, with coverage gate (>= 80%)
 pytest tests/unit tests/integration -v --cov=src --cov-fail-under=80
 
+# PostgreSQL integration tests (optional): throwaway database, for example a local container
+TEST_DATABASE_URL=postgresql+psycopg://postgres:test@localhost:5432/spam pytest tests/integration/test_prediction_store_postgres.py -v
+
 # Regression tests (need `dvc pull` or `dvc repro` first: data + trained models)
 for model in logreg naive_bayes linear_svm random_forest; do
   MODEL_NAME="$model" pytest -q tests/regression/ || exit 1
@@ -108,6 +111,7 @@ done
 
 * `tests/unit/`: helper logic, FastAPI route schemas, CLI, cleaning/anonymization edges.
 * `tests/integration/`: preprocessing/large pipeline flows and Great Expectations configuration (GX config tests work from in-memory DataFrames; `test_processed_data` skips itself when `data/processed/clean.csv` is absent).
+* `tests/integration/test_prediction_store_postgres.py`: runs the prediction store against a real PostgreSQL database. It needs `TEST_DATABASE_URL` pointing to a throwaway database, since its tables are dropped before and after each test. Without this variable, the tests are skipped.
 * tests/regression/: test_model.py (accuracy and macro precision, recall and F1 >= 0.95 on the test split) and test_robustness.py (invariance: macro F1 >= 0.90 on perturbed messages and >= 90% unchanged predictions; directional: appending a spam phrase to legitimate messages does not lower the spam score in >= 90% of cases).
 
 ## 5. API
@@ -126,7 +130,7 @@ The code is organized as follows:
 |---|---|
 | `src/api/api.py` | FastAPI application: startup, endpoints, error handling and authentication of the administration endpoints |
 | `src/api/schemas.py` | Pydantic schemas that validate every request and response |
-| `src/api/settings.py` | Serving settings read from the environment (model, limits, `ADMIN_API_KEY`) |
+| `src/api/settings.py` | Serving settings read from the environment (model, limits, `ADMIN_API_KEY`, `CLOUD_API_KEY`) |
 | `src/api/model_loader.py` | Loading of the production model from MLflow |
 | `src/database/connection.py` | SQLAlchemy engine and session factory for PostgreSQL |
 | `src/database/models.py` | ORM mapping of the `predictions` and `feedback` tables |
@@ -161,7 +165,8 @@ cp env.example .env   # then fill in the values below
 | `ADMIN_API_KEY` | No | | Secret key of the administration endpoints. If it is empty, those endpoints are disabled. See [Authentication of the administration endpoints](#57-authentication-of-the-administration-endpoints-admin_api_key) |
 | `GEMINI_API_KEY` | No | | Gemini API key, used for summaries |
 | `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model used for summaries |
-| `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `cloud=true`. Requests send the header `X-API-Key: $ADMIN_API_KEY`; without `ADMIN_API_KEY` the cloud is not called |
+| `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `cloud=true`. Without `CLOUD_API_KEY` the cloud is not called |
+| `CLOUD_API_KEY` | No | | Key sent in the `X-API-Key` header to `CLOUD_SUMMARIZATION_URL`. It is separate from `ADMIN_API_KEY` |
 
 The `.env` file is ignored by Git and must never be committed, since it contains credentials. The variables are read **only when the application starts**: after changing `.env`, the API must be restarted.
 
@@ -399,7 +404,12 @@ openssl rand -hex 32   # prints 64 random hexadecimal characters
 
 #### Configuring the key
 
-**Team convention: one key everywhere.** The team uses a single key, the same in every local `.env` file and on Render, so that there is only one value to know.
+The API uses two independent keys, with different purposes:
+
+* `ADMIN_API_KEY` protects the administration endpoints. The team uses a single value for it, the same in every local `.env` file and on Render, so that there is only one value to know.
+* `CLOUD_API_KEY` authenticates the API against the cloud summarization service. It is not the admin key, and its value is agreed with the administrator of that service.
+
+**Admin key:**
 
 1. **Locally:** write the key in the `ADMIN_API_KEY` line of `.env`, without quotes or spaces, and restart the API:
    ```
@@ -407,6 +417,8 @@ openssl rand -hex 32   # prints 64 random hexadecimal characters
    ```
 2. **On Render:** open the web service, select *Environment* → *Add Environment Variable*, enter the key `ADMIN_API_KEY` with the same value, and save. Render restarts the service with the new value.
 3. **In every request** to an administration endpoint, send the header `X-API-Key: <key>`, both locally and against the public deployment.
+
+**Cloud key:** configure `CLOUD_API_KEY` in the same way, in the `.env` file and in the Render environment, with the value agreed with the service administrator. Do not reuse `ADMIN_API_KEY` for it.
 
 #### Security rules
 
@@ -551,7 +563,7 @@ Regenerate and commit the file together with the changes of the API, so that the
 | `200` | Success |
 | `201` | A row was created (`POST /feedback`, `POST /predictions`) |
 | `204` | A row was deleted; the response has no body |
-| `400` | Invalid value detected while processing the request |
+| `400` | Invalid input rejected by the prediction logic, for example an empty list of messages. Other unexpected errors return `500` |
 | `401` | Missing or wrong `X-API-Key` header on an administration endpoint |
 | `404` | The prediction or the feedback entry does not exist |
 | `409` | The prediction already has feedback |
@@ -658,6 +670,7 @@ The deployment reads the same environment variables as a local installation (see
 | `MLFLOW_MODEL_NAME`, `MLFLOW_MODEL_ALIAS` | Optional; default to `spam-classifier` and `production` |
 | `DATABASE_URL` | **Required.** When the database is hosted on Render in the same region, use its *Internal Database URL*, which keeps the traffic inside Render's private network |
 | `ADMIN_API_KEY` | Required to enable the administration endpoints. Same value as in the local `.env` files (see [Configuring the key](#configuring-the-key)) |
+| `CLOUD_API_KEY` | Key of the cloud summarization service. It is not the admin key |
 | `GEMINI_API_KEY`, `CLOUD_SUMMARIZATION_URL` | Summarization backends |
 
 Saving a change in the *Environment* settings restarts the service with the new values.
