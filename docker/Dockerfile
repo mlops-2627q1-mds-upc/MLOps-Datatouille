@@ -12,7 +12,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY docker/requirements-api.txt requirements-api.txt
+COPY requirements-api.txt requirements-api.txt
 RUN pip install -r requirements-api.txt
 
 COPY src/ src/
