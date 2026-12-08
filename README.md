@@ -165,7 +165,7 @@ cp env.example .env   # then fill in the values below
 | `ADMIN_API_KEY` | No | | Secret key of the administration endpoints. If it is empty, those endpoints are disabled. See [Authentication of the administration endpoints](#57-authentication-of-the-administration-endpoints-admin_api_key) |
 | `GEMINI_API_KEY` | No | | Gemini API key, used for summaries |
 | `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model used for summaries |
-| `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `cloud=true`. Without `CLOUD_API_KEY` the cloud is not called |
+| `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `virtech=true`. Without `CLOUD_API_KEY` the cloud is not called |
 | `CLOUD_API_KEY` | No | | Key sent in the `X-API-Key` header to `CLOUD_SUMMARIZATION_URL`. It is separate from `ADMIN_API_KEY` |
 
 The `.env` file is ignored by Git and must never be committed, since it contains credentials. The variables are read **only when the application starts**: after changing `.env`, the API must be restarted.
@@ -248,7 +248,7 @@ Query parameters:
 | Parameter | Default | Description |
 |---|---|---|
 | `summary` | `false` | When `true`, a summary is generated for every message |
-| `cloud` | `false` | When `true` together with `summary=true`, the cloud service is used directly instead of Gemini |
+| `virtech` | `false` | When `true` together with `summary=true`, the cloud service is used directly instead of Gemini |
 
 ```bash
 curl -X POST "http://localhost:8000/predict?summary=true" \
@@ -282,7 +282,7 @@ Example response (the field `summary` only appears when `summary=true`):
 
 #### Summarization: `POST /summarize`
 
-Summarizes a single message without classifying or storing it. It accepts the query parameter `cloud=true` to use the cloud service directly, and returns `502` when no service produces a summary.
+Summarizes a single message without classifying or storing it. It accepts the query parameter `virtech=true` to use the cloud service directly, and returns `502` when no service produces a summary.
 
 ```bash
 curl -X POST http://localhost:8000/summarize \
