@@ -18,6 +18,23 @@ jobs:
     if: github.base_ref == 'dev'
     runs-on: ubuntu-latest
 
+    # Throwaway PostgreSQL for tests/integration/test_prediction_store_postgres.py.
+    # The credentials are CI-only values for this ephemeral container, not secrets.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: spam_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d spam_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -44,6 +61,9 @@ jobs:
 
       - name: Run Unit and Integration Tests
         # `test_processed_data` self-skips when DVC data is not checked out.
+        # TEST_DATABASE_URL enables the PostgreSQL tests against the `postgres` service.
+        env:
+          TEST_DATABASE_URL: postgresql://ci:ci-only-password@localhost:5432/spam_test
         run: |
           pytest tests/unit tests/integration -v --cov=src --cov-fail-under=80
 
@@ -52,17 +72,26 @@ jobs:
     name: Comprehensive Pre-Production Validation
     if: github.base_ref == 'main'
     runs-on: ubuntu-latest
+    # pull-requests: write is only for the sticky metrics-diff comment.
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - name: Enforce PR source branch
         if: github.head_ref != 'dev'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           echo "Error: Pull requests targeting 'main' are only allowed from the 'dev' branch."
-          echo "Current source branch is: ${{ github.head_ref }}"
+          echo "Current source branch is: $HEAD_REF"
           exit 1
 
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          # Full history so the base branch ref is available for the DVC diffs.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -91,7 +120,44 @@ jobs:
 
       - name: Pull data and models
         run: dvc pull
-        
+
+      # Informative only: an empty diff or a DVC read error never fails the job.
+      # DVC streams the base branch metrics from the remote, so no extra fetch is needed.
+      - name: Model metrics and params diff against base branch
+        env:
+          BASE_REV: origin/${{ github.base_ref }}
+          REPORT: ${{ runner.temp }}/model-diff.md
+        run: |
+          failed=""
+          render_diff() {
+            local out
+            if ! out=$(dvc "$1" diff "$BASE_REV" --md); then
+              failed="$failed $1"
+              echo "_\`dvc $1 diff\` failed, see the job log._"
+            elif [ "$(grep -c '^|' <<< "$out")" -le 2 ]; then
+              echo "_No $1 changes._"
+            else
+              echo "$out"
+            fi
+          }
+          {
+            echo "## Model metrics and params: \`$BASE_REV\` vs this PR"
+            echo
+            echo "### Metrics"
+            render_diff metrics
+            echo
+            echo "### Params"
+            render_diff params
+          } > "$REPORT"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then echo "::warning::dvc diff failed for:$failed"; fi
+
+      - name: Post metrics diff as sticky PR comment
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: dvc-model-diff
+          path: ${{ runner.temp }}/model-diff.md
+
       - name: Full data validation (Great Expectations)
         run: python -m src.data.gx_context_configuration
         
