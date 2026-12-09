@@ -42,7 +42,7 @@ services:
     ports:
       # Address of the host interface where Grafana listens. Localhost by default; on a server,
       # the address of the VPN interface. Docker bypasses ufw, so avoid 0.0.0.0.
-      - "${GRAFANA_BIND_ADDRESS:-127.0.0.1}:3000:3000"
+      - "${GRAFANA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_BIND_PORT:-3000}:3000"
     depends_on:
       - prometheus
     restart: unless-stopped
