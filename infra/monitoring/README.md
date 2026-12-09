@@ -47,6 +47,49 @@ Thresholds and sizes are in `src/monitoring/settings.py` and can be overridden i
 4. Open Grafana at http://localhost:3000. The dashboard "IMAP: API and model monitoring" is
    provisioned automatically.
 
+## Deploy on a server (UPC Virtech VM)
+
+The stack can run on a VM that watches the public API on Render. Nothing needs to be exposed to
+the Internet: Prometheus and the monitor only make outbound connections (to Render and to
+PostgreSQL), and Grafana is opened through the VPN.
+
+1. **Docker.** Check what the VM has (`docker --version`, `free -h`, `sudo -n true`) and
+   install Docker Engine with the compose plugin following https://docs.docker.com/engine/install/
+   for the OS of the VM. The stack needs about 1 GB of free memory (estimate, not measured).
+2. **Code and reference.** Clone the repository, run `dvc pull` and
+   `python -m src.monitoring.reference`. Other options are:
+   - Downloading `data/dataset/test.csv`
+   - Copy `data/monitoring/reference.npz` from another
+   machine to the same path on the VM.
+3. **Database.** `DATABASE_URL` must be the *external* URL of the PostgreSQL of Render (the
+   internal one only works inside Render), and Render must accept connections from the VM
+   (allowlist its outbound IP). Use a read-only role: the monitor never writes.
+4. **Configuration** in `infra/monitoring/.env`:
+   ```
+   DATABASE_URL=<external url, read-only role>
+   GRAFANA_ADMIN_PASSWORD=<strong password>
+   GRAFANA_BIND_ADDRESS=<address of the VPN interface, from `ip -br addr`>
+   GRAFANA_BIND_PORT=<port>
+   PROMETHEUS_CONFIG=./prometheus.render.yml
+   ```
+5. `docker compose up -d --build`, then open `http://<GRAFANA_BIND_ADDRESS>:<GRAFANA_BIND_PORT>` from a machine
+   on the VPN.
+
+Notes:
+* Grafana is served over plain HTTP, so its password travels unencrypted inside the VPN. If that
+  is not acceptable, keep `GRAFANA_BIND_ADDRESS=127.0.0.1` and use `ssh -L 3000:localhost:3000`.
+* Prometheus (port 9090) has no authentication and is only published on `127.0.0.1`.
+* Scraping keeps the free Render service awake, and the API panels have gaps while it starts.
+  See `prometheus.render.yml`.
+* The VM must also allow the chosen port (3000) from the VPN, which Docker does not manage.
+
+The CI workflow `.github/workflows/docker-image-monitor.yml` builds this image on pull requests
+that change the monitoring code, and publishes it to
+`ghcr.io/<org>/<repo>-monitor` (`latest` and `sha-<short>`) when they reach `main`. The compose
+file still builds the image from the repository; to use the published one, replace its `build:`
+section by `image: ghcr.io/<org>/<repo>-monitor:latest` (the package must be public, as in
+EDN-009).
+
 ## One-off check without Docker
 
 Needs Python 3.12 and `requirements-monitoring.txt`, installed in its own environment (Alibi
