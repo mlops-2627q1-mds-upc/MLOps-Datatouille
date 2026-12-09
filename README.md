@@ -53,7 +53,7 @@ download -> clean -> validate_processed -> split -> train -> evaluate -> select
 ```bash
 git clone git@github.com:mlops-2627q1-mds-upc/MLOps-Datatouille.git
 cd MLOps-Datatouille
-python3.13 -m venv .venv && source .venv/bin/activate   # Python 3.13 (same as CI and Render)
+python3.12 -m venv .venv && source .venv/bin/activate   # Python 3.12 (same as CI, Docker and Render)
 pip install -r requirements.txt                   # installs deps + `-e .`
 
 cp env.example .env                               # MLflow (DagsHub) tracking URI + credentials
@@ -138,15 +138,15 @@ The code is organized as follows:
 
 ### 5.1 Install the dependencies
 
-The project uses **Python 3.13**, the same version as the CI pipeline and the Render deployment. Some pinned dependencies (for example `great_expectations`) cannot be installed on Python 3.14.
+The project uses **Python 3.12**, the version that trained the registered models. The CI pipeline, the Docker images and the Render deployment use the same version, because a pickled model must be loaded with the Python that created it.
 
 ```bash
-python3.13 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt   # includes fastapi, uvicorn, SQLAlchemy and psycopg
 ```
 
-> **Note:** do not create the virtual environment inside a folder synchronized with a cloud service, such as the macOS *Desktop* or *Documents* folders with iCloud enabled. The service may remove the local copy of the installed packages, which makes Python block while importing them. In that case, create the environment elsewhere, for example `python3.13 -m venv ~/.venvs/datatouille`.
+> **Note:** do not create the virtual environment inside a folder synchronized with a cloud service, such as the macOS *Desktop* or *Documents* folders with iCloud enabled. The service may remove the local copy of the installed packages, which makes Python block while importing them. In that case, create the environment elsewhere, for example `python3.12 -m venv ~/.venvs/datatouille`.
 
 ### 5.2 Set the environment variables
 
@@ -596,7 +596,7 @@ Regenerate and commit the file together with the changes of the API, so that the
 | Symptom | Cause and solution |
 |---|---|
 | `ModuleNotFoundError: No module named 'fastapi'`, with paths of another Python version in the traceback | The `uvicorn` of another Python installation was executed. Activate the virtual environment, install the dependencies with `python -m pip install -r requirements.txt` and start the API with `python -m uvicorn ...` |
-| `pip install` fails with dependency conflicts | The environment uses a Python version other than 3.13. Recreate it with `python3.13 -m venv` |
+| `pip install` fails with dependency conflicts | The environment uses a Python version other than 3.12. Recreate it with `python3.12 -m venv` |
 | Startup stops after `PROJ_ROOT path is: ...` and never completes | The virtual environment is inside a cloud-synchronized folder and its files are not available locally. Recreate it outside that folder (see section [5.1](#51-install-the-dependencies)) |
 | The API does not start: `DATABASE_URL environment variable is not configured` | Add `DATABASE_URL` to `.env` |
 | `401` on an administration endpoint | The `X-API-Key` header is missing, unticked in Postman, or its value differs from `ADMIN_API_KEY` |
@@ -670,7 +670,7 @@ The API described in [section 5](#5-api) is deployed on Render as a publicly acc
 
 ### Deployment configuration
 
-The web service is connected to the GitHub repository and is redeployed automatically when its branch receives new commits. It uses Python `3.13.9`, configured through `.python-version`, and installs only the dependencies required for serving, listed in `requirements-render.txt`:
+The web service is connected to the GitHub repository and is redeployed automatically when its branch receives new commits. It uses Python `3.12.3`, configured through `.python-version`, and installs only the dependencies required for serving, listed in `requirements-render.txt`:
 
 ```bash
 pip install -r requirements-render.txt                 # build command
