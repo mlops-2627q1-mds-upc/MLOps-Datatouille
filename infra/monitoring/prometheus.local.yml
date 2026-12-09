@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # The API (docker compose -f docker/compose.yaml up, published on port 8080 of the host).
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+    # To watch the public deployment instead, replace the target by its host and add:
+    #   scheme: https
+
+  # Drift and performance of the model, from src.monitoring.exporter.
+  - job_name: model-monitor
+    static_configs:
+      - targets: ["monitor:8001"]

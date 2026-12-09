@@ -781,7 +781,7 @@ CI runs the pipeline-level checks via `.github/workflows/ci-pipeline.yml`, with 
 │   ├── data/             <- Download, cleaning, validation, and splitting
 │   ├── database/         <- PostgreSQL connection, ORM models and storage of predictions and feedback
 │   ├── modeling/         <- Training, evaluation, selection, explanation, and tracking
-│   ├── monitoring/       <- Data drift detection and performance monitoring (Reserved for Milestone 6)
+│   ├── monitoring/       <- Drift detection, feedback performance and Prometheus exporter (see `infra/monitoring/`)
 │   ├── config.py         <- Paths and tool settings
 │   └── emissions.py      <- Energy and CO2 tracking
 ├── tests/

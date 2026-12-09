@@ -794,3 +794,37 @@ def test_openapi_marks_only_admin_endpoints_with_the_api_key() -> None:
         ("PUT", "/feedback/{feedback_id}"),
         ("DELETE", "/feedback/{feedback_id}"),
     }
+
+
+def test_metrics_exposes_request_and_prediction_counters(client: TestClient) -> None:
+    """Test of /metrics: Prometheus format, route templates and prediction counters."""
+    predict(client, [SPAM_MESSAGE, NOT_SPAM_MESSAGE])
+    client.get("/does-not-exist")
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    body = response.text
+    assert 'http_requests_total{method="POST",path="/predict",status="200"}' in body
+    assert 'http_requests_total{method="GET",path="unmatched",status="404"}' in body
+    assert "http_request_duration_seconds_bucket" in body
+    assert "spam_predictions_total" in body
+    assert "process_resident_memory_bytes" in body
+
+
+def test_metrics_is_not_in_the_openapi_schema(client: TestClient) -> None:
+    """Test that the operational /metrics endpoint is not part of the public API contract."""
+    assert "/metrics" not in client.get("/openapi.json").json()["paths"]
+
+
+def test_metrics_record_unexpected_errors_as_500(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that a request that fails with an unhandled error is counted with status 500."""
+
+    def fail(*args: object) -> None:
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(api, "predict_messages", fail)
+    assert client.post("/predict", json={"texts": ["hello"]}).status_code == 500
+    body = client.get("/metrics").text
+    assert 'http_requests_total{method="POST",path="/predict",status="500"}' in body

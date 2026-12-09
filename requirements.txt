@@ -25,4 +25,5 @@ optuna==5.0.0
 google-genai==3.0.0
 SQLAlchemy>=2.0,<3.0
 psycopg[binary]>=3.2,<4.0
+prometheus-client==0.26.0
 -e .

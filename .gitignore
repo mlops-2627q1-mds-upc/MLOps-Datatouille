@@ -5,6 +5,7 @@
 /data/processed/*
 /data/dataset/*
 /data/api/
+/data/monitoring/
 !/data/raw/*.dvc
 !/data/processed/*.dvc
 !/data/dataset/*.dvc
