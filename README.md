@@ -710,7 +710,16 @@ curl -X POST "https://datatouille-api.onrender.com/predict?summary=true" \
 
 ### Deploying a new version
 
-1. Merge the changes into the branch deployed by Render. Render builds and starts the new version automatically.
+The automated part of the flow (see [section 10](#10-ci)):
+
+1. **Merge.** A PR from `dev` to `main` merges only after the `dev` → `main` CI jobs pass. These jobs also start the API image and check `/health` and the latency of `POST /predict`.
+2. **Image.** The push to `main` runs `docker-image.yml`, which publishes the API image to GHCR (`latest` and `sha-<short>`). Render does not use this image: it builds from the repository.
+3. **Deploy.** Render redeploys automatically when the branch it tracks receives new commits.
+4. **Health check.** CI does not check the Render deployment. Use the manual steps below.
+
+Manual verification, and the fallback when the automatic deploy fails:
+
+1. If Render did not start a deploy, start one with *Manual Deploy* in the Render dashboard.
 2. Check the logs of the service in the Render dashboard. The deployment is ready when they show `Loaded model ...`, `Prediction database (PostgreSQL) ready` and `Application startup complete`.
 3. Verify the service with `GET /health`, and the protection of the administration endpoints with `GET /predictions` without the key (`401`) and with it (`200`).
 4. If the endpoints changed, regenerate the OpenAPI specification (see [section 5.9](#59-openapi-specification-and-swagger-editor)).
@@ -744,13 +753,25 @@ mypy src            # config in [tool.mypy] in pyproject.toml
 
 ## 10. CI
 
-CI runs the pipeline-level checks via `.github/workflows/ci-pipeline.yml`, with test scope depending on the merge level:
+CI and CD run in three workflows under `.github/workflows/`, plus Dependabot. The checks depend on the merge level (EDN-003). The design choices are in EDN-009 and EDN-011.
 
-| Merge                  | Job                             | Runs                                                                          |
-|------------------------|---------------------------------|-------------------------------------------------------------------------------|
-| Task branch → `dev`    | Fast Feedback & Code Integration| Ruff, mypy, hermetic unit + integration tests, coverage gate                      |
-| `dev` → `main`         | Comprehensive Pre-Production Validation | Enforces source branch is `dev`; re-runs Ruff + mypy; `dvc pull`; full-file GE validation; regression loop for the 4 models; full unit + integration suite |
-| `dev` → `main`         | API Image Startup & Latency (REQ-NF-10) | Builds `docker/Dockerfile`, starts it against a throwaway PostgreSQL and the MLflow Registry (secrets `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`), waits up to 120 s for `/health`, then runs `tests/performance` with 200 requests. The latency record is a workflow artifact |
+| Workflow / file | Job | Trigger | Merge level | Runs |
+|---|---|---|---|---|
+| `ci-pipeline.yml` | Fast Feedback & Code Integration | PR to `dev` | Task branch → `dev` | Ruff, mypy, unit + integration tests with an 80% coverage gate. A throwaway PostgreSQL service container runs the PostgreSQL integration tests |
+| `ci-pipeline.yml` | Comprehensive Pre-Production Validation | PR to `main` | `dev` → `main` | Fails if the source branch is not `dev`; Ruff + mypy; `dvc pull`; DVC metrics and params diff against `main`, posted as a sticky PR comment (informative only); full-file Great Expectations validation; regression tests for the 4 models; unit + integration tests |
+| `ci-pipeline.yml` | API image startup & latency (REQ-NF-10) | PR to `main` | `dev` → `main` | Builds `docker/Dockerfile`, starts it against a throwaway PostgreSQL and the MLflow Registry, waits up to 120 s for `/health`, then runs `tests/performance` with 200 requests. The latency record is a workflow artifact |
+| `docker-image.yml` | Build API image (push on main) | PR to `dev` or `main` that changes `src/**`, `docker/**` or `requirements-api.txt`; push to `main` | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds the API image only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-api` with tags `latest` and `sha-<short>` |
+| `docker-image-monitor.yml` | Build monitor image (push on main) | PR to `dev` or `main`, or push to `main`, that changes the files of the monitor image | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds `infra/monitoring/Dockerfile` only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-monitor` with tags `latest` and `sha-<short>` |
+| `dependabot.yml` | (Dependabot, not a workflow) | Weekly schedule | Opens PRs to `dev` | Update PRs for GitHub Actions and pip dependencies, at most 3 open PRs per ecosystem. Each PR runs the task branch → `dev` checks |
+
+A new push to a PR cancels the `ci-pipeline.yml` run still in progress for it.
+
+**Required repository secrets** (*Settings → Secrets and variables → Actions*):
+
+* `DAGSHUB_TOKEN`: DVC remote access (`dvc pull` and the metrics diff).
+* `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`: the API image loads the model from the MLflow Registry in the latency job.
+
+`GITHUB_TOKEN` is created by GitHub for each run, so it is not added by hand. The PostgreSQL passwords in `ci-pipeline.yml` are CI-only values for throwaway containers, not secrets.
 
 ## 11. Project organization
 
