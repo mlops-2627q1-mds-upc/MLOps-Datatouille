@@ -12,7 +12,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in infra/monitoring/.env}
     volumes:
-      - ../../data/monitoring:/app/data/monitoring:ro
+      - ../../data:/app/data:rw
     expose:
       - "8001"
     restart: unless-stopped
