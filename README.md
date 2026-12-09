@@ -750,6 +750,7 @@ CI runs the pipeline-level checks via `.github/workflows/ci-pipeline.yml`, with 
 |------------------------|---------------------------------|-------------------------------------------------------------------------------|
 | Task branch → `dev`    | Fast Feedback & Code Integration| Ruff, mypy, hermetic unit + integration tests, coverage gate                      |
 | `dev` → `main`         | Comprehensive Pre-Production Validation | Enforces source branch is `dev`; re-runs Ruff + mypy; `dvc pull`; full-file GE validation; regression loop for the 4 models; full unit + integration suite |
+| `dev` → `main`         | API Image Startup & Latency (REQ-NF-10) | Builds `docker/Dockerfile`, starts it against a throwaway PostgreSQL and the MLflow Registry (secrets `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`), waits up to 120 s for `/health`, then runs `tests/performance` with 200 requests. The latency record is a workflow artifact |
 
 ## 11. Project organization
 

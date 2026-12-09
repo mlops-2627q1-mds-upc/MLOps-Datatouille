@@ -169,3 +169,139 @@ jobs:
           
       - name: Unit and integration tests
         run: pytest tests/unit tests/integration -v
+
+  # JOB 3: DEV -> MAIN (packaged API)
+  # Starts the docker/Dockerfile image against a throwaway PostgreSQL and the MLflow Registry,
+  # then checks REQ-NF-10 (p95 latency of POST /predict) against the running container.
+  api-image-latency:
+    name: API image startup & latency (REQ-NF-10)
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    # Each /predict stores a row, so the API writes to this tmp database, never production.
+    # The credentials are CI-only values for this tmp container, not secrets.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: spam_latency
+        options: >-
+          --health-cmd "pg_isready -U ci -d spam_latency"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      API_IMAGE: imap-api:ci
+      API_CONTAINER: imap-api-ci
+      API_URL: http://localhost:8080
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # The API cannot start without the model, so fail early with a clear message.
+      - name: Check MLflow secrets
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          missing=""
+          for name in MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME MLFLOW_TRACKING_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Read-only use of the cache written by docker-image.yml, so this job never evicts it.
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          load: true
+          tags: ${{ env.API_IMAGE }}
+          cache-from: type=gha
+
+      # The container joins the network of the service containers and reaches the database
+      # by its service name, as the `db` service in docker/compose.yaml.
+      - name: Start API container
+        env:
+          DATABASE_URL: postgresql://ci:ci-only-password@postgres:5432/spam_latency
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          docker run -d --name "$API_CONTAINER" \
+            --network "${{ job.services.postgres.network }}" \
+            -p 8080:8080 \
+            -e DATABASE_URL \
+            -e MLFLOW_TRACKING_URI \
+            -e MLFLOW_TRACKING_USERNAME \
+            -e MLFLOW_TRACKING_PASSWORD \
+            "$API_IMAGE"
+
+      # /health only answers once the lifespan has loaded the model and prepared the database.
+      - name: Wait for API health
+        env:
+          HEALTH_TIMEOUT_S: 120
+        run: |
+          deadline=$((SECONDS + HEALTH_TIMEOUT_S))
+          until curl -fsS "$API_URL/health"; do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$API_CONTAINER")" != "true" ]; then
+              echo "::error::API container exited during startup"
+              docker logs "$API_CONTAINER"
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::API not healthy after ${HEALTH_TIMEOUT_S}s"
+              docker logs "$API_CONTAINER"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      # tests/conftest.py imports the training code, so the full requirements are needed.
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Latency test (REQ-NF-10)
+        env:
+          LATENCY_TEST_URL: ${{ env.API_URL }}
+          LATENCY_REQUESTS: 200
+        run: pytest tests/performance -v
+
+      - name: API container logs
+        if: failure()
+        run: docker logs "$API_CONTAINER" || true
+
+      # Kept as a workflow artifact only: reports/ is never committed from CI.
+      - name: Upload latency record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: latency-runs
+          path: reports/latency/latency_runs.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
