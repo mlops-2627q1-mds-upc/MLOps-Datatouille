@@ -58,3 +58,94 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Deploys the image pushed above to Render, then checks production.
+  # The Render service is image-backed, so Render runs this exact image and never builds from source.
+  deploy:
+    name: Deploy to Render and check production
+    if: github.event_name == 'push'
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: ${{ vars.RENDER_SERVICE_URL }}
+    # Two merges in a row deploy one after the other, never at the same time.
+    concurrency:
+      group: render-production
+      cancel-in-progress: false
+
+    env:
+      RENDER_API: https://api.render.com/v1
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+      RENDER_SERVICE_URL: ${{ vars.RENDER_SERVICE_URL }}
+
+    steps:
+      - name: Check Render settings
+        run: |
+          missing=""
+          for name in RENDER_API_KEY RENDER_SERVICE_ID RENDER_SERVICE_URL; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets or variables:$missing"
+            exit 1
+          fi
+
+      # The sha-<short> tag is the immutable tag pushed by the image job for this commit.
+      - name: Trigger Render deploy
+        id: trigger
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-api:sha-${GITHUB_SHA::7}"
+          echo "Deploying $image"
+          response=$(curl -fsS -X POST "$RENDER_API/services/$RENDER_SERVICE_ID/deploys" \
+            -H "Authorization: Bearer $RENDER_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg img "$image" '{imageUrl: $img}')")
+          deploy_id=$(jq -r '.id // empty' <<< "$response")
+          if [ -z "$deploy_id" ]; then
+            echo "::error::Render did not return a deploy id (deploy queued behind another one?)"
+            exit 1
+          fi
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the deploy to be live
+        env:
+          DEPLOY_ID: ${{ steps.trigger.outputs.deploy_id }}
+          DEPLOY_TIMEOUT_S: 900
+        run: |
+          deadline=$((SECONDS + DEPLOY_TIMEOUT_S))
+          while true; do
+            status=$(curl -fsS "$RENDER_API/services/$RENDER_SERVICE_ID/deploys/$DEPLOY_ID" \
+              -H "Authorization: Bearer $RENDER_API_KEY" | jq -r '.status')
+            echo "Deploy $DEPLOY_ID: $status"
+            case "$status" in
+              live) break ;;
+              build_failed|update_failed|canceled|pre_deploy_failed|deactivated)
+                echo "::error::Render deploy ended with status $status"
+                exit 1 ;;
+            esac
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Deploy not live after ${DEPLOY_TIMEOUT_S}s"
+              exit 1
+            fi
+            sleep 15
+          done
+
+      # The service must answer and must have loaded the model from the MLflow Registry.
+      - name: Check production health
+        env:
+          HEALTH_TIMEOUT_S: 300
+        run: |
+          deadline=$((SECONDS + HEALTH_TIMEOUT_S))
+          until body=$(curl -fsS "$RENDER_SERVICE_URL/health") \
+              && jq -e '.status == "ok" and .model_loaded == true' <<< "$body"; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Production /health not ready after ${HEALTH_TIMEOUT_S}s"
+              exit 1
+            fi
+            sleep 10
+          done
