@@ -5,7 +5,7 @@
 # every scrape counts as traffic that keeps the service awake. While it is suspended or starting
 # (about a minute), the target is DOWN and the API panels show gaps.
 global:
-  scrape_interval: 60s
+  scrape_interval: 30s
 
 scrape_configs:
   - job_name: api
@@ -13,7 +13,7 @@ scrape_configs:
     metrics_path: /metrics
     scrape_timeout: 30s  # a cold start is slow
     static_configs:
-      - targets: ["datatouille-api.onrender.com"]  # port 443 by default for https
+      - targets: ["mlops-datatouille-api-latest.onrender.com"]  # port 443 by default for https
 
   - job_name: model-monitor
     static_configs:

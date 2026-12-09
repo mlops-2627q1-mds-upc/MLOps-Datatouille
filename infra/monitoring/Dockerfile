@@ -20,4 +20,4 @@ COPY src/monitoring/ src/monitoring/
 
 EXPOSE 8001
 
-CMD ["python", "-m", "src.monitoring.exporter"]
+CMD ["sh", "-c", "[ -f data/monitoring/reference.npz ] || python -m src.monitoring.reference; exec python -m src.monitoring.exporter"]
