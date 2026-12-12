@@ -33,7 +33,7 @@ Each process has its own `prometheus_client` registry: the API never exposes `im
 
 | Decision | Why | Trade-off |
 |---|---|---|
-| Isolate Alibi Detect (`requirements-monitoring.txt`, Python 3.12 image) | `alibi-detect==0.13.0` downgrades `numpy` 2.2.6 to 1.26.4 and changes `scipy` and `pillow`. On Python 3.13 it does not install (`llvmlite==0.42.0` has no wheel). Same pattern as `requirements-render.txt` and `docker/requirements-api.txt`. | One more requirements file and image. The Alibi tests are skipped in the main CI. |
+| Isolate Alibi Detect (`requirements-monitoring.txt`, Python 3.12 image) | `alibi-detect==0.13.0` downgrades `numpy` 2.2.6 to 1.26.4 and changes `scipy` and `pillow`. On Python 3.13 it does not install (`llvmlite==0.42.0` has no wheel). The API image has a separate dependency file too (`requirements-api.txt`). | One more requirements file and image. The Alibi tests are skipped in the main CI. |
 | Separate exporter process, read-only on the database | Drift needs a window of past data and heavy dependencies; statistical tests use CPU. A failed check is logged and counted (`imap_monitor_run_errors_total`) and the loop continues. The API image and latency stay untouched. A per-worker registry in the API would also give disagreeing gauges. | One more service. |
 | Image only contains `src/config.py`, `src/database/`, `src/monitoring/` | Enforces "monitoring must not import training code": a forbidden import fails at startup. | The package list in the Dockerfile must be updated if monitoring needs another package. |
 | Reference = test split of the dataset | What the model was validated on, already versioned with DVC, needs no model. Its texts are anonymized like production texts. | If real traffic differs from the dataset, drift appears from day one (section 6). |
@@ -89,12 +89,12 @@ The monitoring compose does not start the API. The monitor needs the reference f
 3. Start the stack:
    ```bash
    cd infra/monitoring
-   cp env.example .env     # set DATABASE_URL (same PostgreSQL as the API) and GRAFANA_ADMIN_PASSWORD
+   cp env.example .env     # set the variables described below before starting Compose
    docker compose up --build
    ```
-   `DATABASE_URL` must be reachable from inside the container (`localhost` will not work).
+   Set `GRAFANA_ADMIN_PASSWORD` and point `DATABASE_URL` at the same PostgreSQL database as the API. The database must be reachable from inside the monitor container (`localhost` refers to that container). On native Linux Docker Engine, the two Compose projects do not share a network, and the API's PostgreSQL port is bound to the host loopback only. To monitor that local database, configure container-to-container networking first.
 
-Prometheus configurations (`PROMETHEUS_CONFIG` in `.env`):
+Prometheus uses `prometheus.yml` by default, even if the local API is running. Set `PROMETHEUS_CONFIG=./prometheus.local.yml` in `infra/monitoring/.env` to scrape the local API instead.
 
 | File | Target | Scrape interval |
 |---|---|---|
@@ -106,7 +106,7 @@ Scraping a free Render service counts as traffic and keeps it awake (it suspends
 Checks:
 
 * http://localhost:9090/targets: `api` and `model-monitor` are UP.
-* http://localhost:8001/metrics: `imap_monitor_*` lines; `imap_monitor_last_run_timestamp_seconds` updates about every 60 s.
+* In the Prometheus UI at http://localhost:9090/query, query `imap_monitor_last_run_timestamp_seconds`; it updates about every 60 s. Port 8001 is internal to the Compose network.
 * http://localhost:3000: dashboard "IMAP: API and model monitoring".
 * `docker compose logs monitor`: "Monitoring check failed" means a failed run (also counted in `imap_monitor_run_errors_total`).
 

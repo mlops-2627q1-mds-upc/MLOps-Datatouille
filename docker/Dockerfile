@@ -17,13 +17,10 @@ RUN pip install -r requirements-api.txt
 
 COPY src/ src/
 
-# SQLite directory (mounted as a named volume at runtime). Runs as root by decision of the team.
-RUN mkdir -p /app/data/api
-
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)"]
 
-# Single worker: SQLite file and one copy of the model in memory.
+# Single worker keeps one copy of the model in memory.
 CMD ["uvicorn", "src.api.api:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]
