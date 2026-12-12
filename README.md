@@ -138,7 +138,9 @@ The code is organized as follows:
 
 ### 5.1 Install the dependencies
 
-Use **Python 3.12** for local development and notebooks. CI reads this version from [`.python-version`](./.python-version), and both Docker images use Python 3.12.
+Use **Python 3.12** for local development and notebooks, the version that trained the registered models. 
+CI reads it from [`.python-version`](./.python-version), and both Docker images use it. Render runs the API image, so production uses it too. 
+A pickled model must be loaded with the Python that created it.
 
 ```bash
 python3.12 -m venv .venv
@@ -606,7 +608,7 @@ Regenerate and commit the file together with the changes of the API, so that the
 | Symptom | Cause and solution |
 |---|---|
 | `ModuleNotFoundError: No module named 'fastapi'`, with paths of another Python version in the traceback | The `uvicorn` of another Python installation was executed. Activate the virtual environment, install the dependencies with `python -m pip install -r requirements.txt` and start the API with `python -m uvicorn ...` |
-| `pip install` fails with dependency conflicts | Check that the environment uses Python 3.12. If not, recreate it with `python3.12 -m venv` |
+| `pip install` fails with dependency conflicts | The environment uses a Python version other than 3.12. Recreate it with `python3.12 -m venv` |
 | Startup stops after `PROJ_ROOT path is: ...` and never completes | The virtual environment is inside a cloud-synchronized folder and its files are not available locally. Recreate it outside that folder (see section [5.1](#51-install-the-dependencies)) |
 | The API does not start: `DATABASE_URL environment variable is not configured` | Add `DATABASE_URL` to `.env` |
 | `401` on an administration endpoint | The `X-API-Key` header is missing, unticked in Postman, or its value differs from `ADMIN_API_KEY` |
@@ -680,7 +682,9 @@ The API described in [section 5](#5-api) is deployed on Render as a publicly acc
 
 ### Deployment configuration
 
-Render runs the API Docker image published to `ghcr.io/mlops-2627q1-mds-upc/mlops-datatouille-api`. The [Dockerfile](./docker/Dockerfile) uses Python 3.12, installs [the serving dependencies](./requirements-api.txt), and starts Uvicorn on port 8080. Render routes public HTTPS traffic to the container.
+The web service runs the API image that CI builds from `docker/Dockerfile` and pushes to GHCR (GitHub Container Registry), `ghcr.io/<org>/<repo>-api:latest`. Render does not build the code from the repository. The image uses Python 3.12 and installs the dependencies of `requirements-api.txt`. The package is public, so Render pulls it without credentials.
+
+The container starts the API with `uvicorn` on port `8080`. Render provides the public HTTPS endpoint. This removes the need to expose a local development server or to maintain an external tunnel for the main API.
 
 ### Environment configuration
 
@@ -714,7 +718,9 @@ curl -X POST "https://mlops-datatouille-api-latest.onrender.com/predict?summary=
 
 ### Deploying a new version
 
-1. Merge the changes into `main` and wait for GitHub Actions to publish the API image. Deploy the new image from the Render dashboard. The workflow publishes to GHCR; it does not deploy to Render.
+CI does not deploy to Render (EDN-011). Merging a PR from `dev` to `main` runs the CI checks and publishes the API image to GHCR (see [section 10](#10-ci)). A team member then deploys by hand:
+
+1. Wait for the `Docker Image` workflow on `main` to finish. Then, in the Render dashboard, open the service and select *Manual Deploy* → *Deploy latest reference*.
 2. Check the logs of the service in the Render dashboard. The deployment is ready when they show `Loaded model ...`, `Prediction database (PostgreSQL) ready` and `Application startup complete`.
 3. Verify the service with `GET /health`, and the protection of the administration endpoints with `GET /predictions` without the key (`401`) and with it (`200`).
 4. If the endpoints changed, regenerate the OpenAPI specification (see [section 5.9](#59-openapi-specification-and-swagger-editor)).
@@ -748,12 +754,26 @@ mypy src            # config in [tool.mypy] in pyproject.toml
 
 ## 10. CI
 
-CI runs the pipeline-level checks via `.github/workflows/ci-pipeline.yml`, with test scope depending on the merge level:
+CI and CD run in three workflows under `.github/workflows/`, plus Dependabot. The checks depend on the merge level (EDN-003). The design choices are in EDN-009 and EDN-011.
 
-| Merge                  | Job                             | Runs                                                                          |
-|------------------------|---------------------------------|-------------------------------------------------------------------------------|
-| Task branch → `dev`    | Fast Feedback & Code Integration| Ruff, mypy, hermetic unit + integration tests, coverage gate                      |
-| `dev` → `main`         | Comprehensive Pre-Production Validation | Enforces source branch is `dev`; re-runs Ruff + mypy; `dvc pull`; full-file GE validation; regression loop for the 4 models; full unit + integration suite |
+| Workflow / file | Job | Trigger | Merge level | Runs |
+|---|---|---|---|---|
+| `ci-pipeline.yml` | Fast Feedback & Code Integration | PR to `dev` | Task branch → `dev` | Ruff, mypy, unit + integration tests with an 80% coverage gate. A throwaway PostgreSQL service container runs the PostgreSQL integration tests |
+| `ci-pipeline.yml` | Comprehensive Pre-Production Validation | PR to `main` | `dev` → `main` | Fails if the source branch is not `dev`; Ruff + mypy; `dvc pull`; DVC metrics and params diff against `main`, posted as a sticky PR comment (informative only); full-file Great Expectations validation; regression tests for the 4 models; unit + integration tests |
+| `ci-pipeline.yml` | API image startup & latency (REQ-NF-10) | PR to `main` | `dev` → `main` | Builds `docker/Dockerfile`, starts it against a throwaway PostgreSQL and the MLflow Registry, waits up to 120 s for `/health`, then runs `tests/performance` with 200 requests. The latency record is a workflow artifact |
+| `docker-image.yml` | Build API image (push on main) | PR to `dev` or `main` that changes `src/**`, `docker/**` or `requirements-api.txt`; push to `main` | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds the API image only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-api` with tags `latest` and `sha-<short>` |
+| `docker-image-monitor.yml` | Build monitor image (push on main) | PR to `dev` or `main`, or push to `main`, that changes the files of the monitor image | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds `infra/monitoring/Dockerfile` only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-monitor` with tags `latest` and `sha-<short>` |
+| `dependabot.yml` | (Dependabot, not a workflow) | Weekly schedule | Opens PRs to `dev` | Update PRs for GitHub Actions and pip dependencies, at most 3 open PRs per ecosystem. Each PR runs the task branch → `dev` checks |
+
+A new push to a PR cancels the `ci-pipeline.yml` run still in progress for it.
+
+**Required repository secrets** (*Settings → Secrets and variables → Actions*):
+
+* `DAGSHUB_TOKEN`: DagsHub token. It gives access to the DVC remote (`dvc pull` and the metrics diff). The latency job also uses it as the MLflow password, because MLflow runs on DagsHub.
+* `MLFLOW_TRACKING_URI`: the MLflow server on DagsHub (`https://dagshub.com/<owner>/<repo>.mlflow`). The latency job loads the model from its Model Registry.
+* `MLFLOW_TRACKING_USERNAME`: the DagsHub username of the owner of `DAGSHUB_TOKEN`. DagsHub only accepts a token together with the username of its owner.
+
+`GITHUB_TOKEN` is created by GitHub for each run, so it is not added by hand. The PostgreSQL passwords in `ci-pipeline.yml` are CI-only values for throwaway containers, not secrets.
 
 ## 11. Project organization
 
