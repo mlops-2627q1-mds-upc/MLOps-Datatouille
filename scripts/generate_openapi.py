@@ -29,7 +29,7 @@ from src.api.api import app  # noqa: E402
 OUTPUT_PATH = PROJECT_ROOT / "docs" / "docs" / "swagger_api.json"
 SERVERS = [
     {
-        "url": "https://datatouille-api.onrender.com",
+        "url": "https://mlops-datatouille-api-latest.onrender.com",
         "description": "Production API hosted on Render",
     },
     {"url": "http://127.0.0.1:8000", "description": "Local development server"},

@@ -474,7 +474,7 @@ The repository includes a Postman collection with all the requests of the test s
 
 1. In Postman, select **Import** (top left) and choose the file.
 2. Open the collection *Datatouille IMAP Spam Detection API*, go to its **Variables** tab and set:
-   * `baseUrl`: `http://127.0.0.1:8000` locally, or `https://datatouille-api.onrender.com` for the deployment;
+   * `baseUrl`: `http://127.0.0.1:8000` locally, or `https://mlops-datatouille-api-latest.onrender.com` for the deployment;
    * `adminKey`: the value of `ADMIN_API_KEY`.
 
    Save the collection (*Ctrl/Cmd + S*). The key is not stored in the repository: each member sets it in their own Postman.
@@ -665,14 +665,14 @@ The API described in [section 5](#5-api) is deployed on Render as a publicly acc
 
 | Resource | URL |
 |---|---|
-| Public API | **https://datatouille-api.onrender.com** |
-| Interactive documentation (Swagger UI) | **https://datatouille-api.onrender.com/docs** |
+| Public API | **https://mlops-datatouille-api-latest.onrender.com** |
+| Interactive documentation (Swagger UI) | **https://mlops-datatouille-api-latest.onrender.com/docs** |
 
 ### Deployment configuration
 
-The web service is **image-backed**: Render runs the API image that CI builds from `docker/Dockerfile` and pushes to GHCR (`ghcr.io/<org>/<repo>-api`). It does not build from source, so production runs the same Dockerfile, Python version (3.12) and `requirements-api.txt` as the CI tests. The package is public, so Render pulls it without registry credentials.
+The web service runs the API image that CI builds from `docker/Dockerfile` and pushes to GHCR (GitHub Container Registry), `ghcr.io/<org>/<repo>-api:latest`. Render does not build the code from the repository. The image uses Python 3.12 and installs the dependencies of `requirements-api.txt`. The package is public, so Render pulls it without credentials.
 
-The container listens on port `8080`. Set `PORT=8080` in the *Environment* settings of the service, so Render forwards traffic to that port. Render provides the public HTTPS endpoint. This removes the need to expose a local development server or to maintain an external tunnel for the main API.
+The container starts the API with `uvicorn` on port `8080`. Render provides the public HTTPS endpoint. This removes the need to expose a local development server or to maintain an external tunnel for the main API.
 
 ### Environment configuration
 
@@ -686,18 +686,17 @@ The deployment reads the same environment variables as a local installation (see
 | `ADMIN_API_KEY` | Required to enable the administration endpoints. Same value as in the local `.env` files (see [Configuring the key](#configuring-the-key)) |
 | `CLOUD_API_KEY` | Key of the cloud summarization service. It is not the admin key |
 | `GEMINI_API_KEY`, `CLOUD_SUMMARIZATION_URL` | Summarization backends |
-| `PORT` | `8080`, the port of the API image |
 
 Saving a change in the *Environment* settings restarts the service with the new values.
 
 ### Using the public deployment
 
-The public deployment exposes exactly the endpoints of [section 5.5](#55-endpoint-reference), with the same request bodies, responses and status codes. Every example of this README, including the Postman collection of [section 5.8](#58-testing-the-api-with-postman), works against the deployment by replacing `http://127.0.0.1:8000` with `https://datatouille-api.onrender.com`. The administration endpoints then require the key configured on Render.
+The public deployment exposes exactly the endpoints of [section 5.5](#55-endpoint-reference), with the same request bodies, responses and status codes. Every example of this README, including the Postman collection of [section 5.8](#58-testing-the-api-with-postman), works against the deployment by replacing `http://127.0.0.1:8000` with `https://mlops-datatouille-api-latest.onrender.com`. The administration endpoints then require the key configured on Render.
 
 ```bash
-curl https://datatouille-api.onrender.com/health
+curl https://mlops-datatouille-api-latest.onrender.com/health
 
-curl -X POST "https://datatouille-api.onrender.com/predict?summary=true" \
+curl -X POST "https://mlops-datatouille-api-latest.onrender.com/predict?summary=true" \
   -H "Content-Type: application/json" \
   -d '{"texts": ["Congratulations! You have won a free iPhone!",
                  "Hi, the project meeting is scheduled for tomorrow."],
@@ -706,16 +705,9 @@ curl -X POST "https://datatouille-api.onrender.com/predict?summary=true" \
 
 ### Deploying a new version
 
-The automated part of the flow (see [section 10](#10-ci)):
+CI does not deploy to Render (EDN-011). Merging a PR from `dev` to `main` runs the CI checks and publishes the API image to GHCR (see [section 10](#10-ci)). A team member then deploys by hand:
 
-1. **Merge.** A PR from `dev` to `main` merges only after the `dev` → `main` CI jobs pass. These jobs also start the API image and check `/health` and the latency of `POST /predict`.
-2. **Image.** The push to `main` runs `docker-image.yml`, which publishes the API image to GHCR (`latest` and `sha-<short>`).
-3. **Deploy.** The `deploy` job of the same workflow asks the Render API to deploy the `sha-<short>` image of the merged commit. It waits until Render reports the deploy as `live`.
-4. **Health check.** The job then calls `GET /health` on the production URL. It fails unless the status is `ok` and the model is loaded. Each deploy is listed under the `production` environment in GitHub.
-
-Manual verification, and the fallback when the `deploy` job fails:
-
-1. To deploy by hand, use *Manual Deploy* in the Render dashboard with the `sha-<short>` tag of the commit. To roll back, deploy an older `sha-<short>` tag.
+1. Wait for the `Docker Image` workflow on `main` to finish. Then, in the Render dashboard, open the service and select *Manual Deploy* → *Deploy latest reference*.
 2. Check the logs of the service in the Render dashboard. The deployment is ready when they show `Loaded model ...`, `Prediction database (PostgreSQL) ready` and `Application startup complete`.
 3. Verify the service with `GET /health`, and the protection of the administration endpoints with `GET /predictions` without the key (`401`) and with it (`200`).
 4. If the endpoints changed, regenerate the OpenAPI specification (see [section 5.9](#59-openapi-specification-and-swagger-editor)).
@@ -757,7 +749,6 @@ CI and CD run in three workflows under `.github/workflows/`, plus Dependabot. Th
 | `ci-pipeline.yml` | Comprehensive Pre-Production Validation | PR to `main` | `dev` → `main` | Fails if the source branch is not `dev`; Ruff + mypy; `dvc pull`; DVC metrics and params diff against `main`, posted as a sticky PR comment (informative only); full-file Great Expectations validation; regression tests for the 4 models; unit + integration tests |
 | `ci-pipeline.yml` | API image startup & latency (REQ-NF-10) | PR to `main` | `dev` → `main` | Builds `docker/Dockerfile`, starts it against a throwaway PostgreSQL and the MLflow Registry, waits up to 120 s for `/health`, then runs `tests/performance` with 200 requests. The latency record is a workflow artifact |
 | `docker-image.yml` | Build API image (push on main) | PR to `dev` or `main` that changes `src/**`, `docker/**` or `requirements-api.txt`; push to `main` | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds the API image only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-api` with tags `latest` and `sha-<short>` |
-| `docker-image.yml` | Deploy to Render and check production | Push to `main`, after the image job | After merge to `main` | Deploys the `sha-<short>` image through the Render API, waits for the `live` status, then checks the production `/health` (model loaded). Runs in the `production` environment, one deploy at a time |
 | `docker-image-monitor.yml` | Build monitor image (push on main) | PR to `dev` or `main`, or push to `main`, that changes the files of the monitor image | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds `infra/monitoring/Dockerfile` only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-monitor` with tags `latest` and `sha-<short>` |
 | `dependabot.yml` | (Dependabot, not a workflow) | Weekly schedule | Opens PRs to `dev` | Update PRs for GitHub Actions and pip dependencies, at most 3 open PRs per ecosystem. Each PR runs the task branch → `dev` checks |
 
@@ -767,9 +758,6 @@ A new push to a PR cancels the `ci-pipeline.yml` run still in progress for it.
 
 * `DAGSHUB_TOKEN`: DVC remote access (`dvc pull` and the metrics diff).
 * `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`: the API image loads the model from the MLflow Registry in the latency job.
-* `RENDER_API_KEY`, `RENDER_SERVICE_ID`: the `deploy` job starts and follows the Render deploy.
-
-**Required repository variable:** `RENDER_SERVICE_URL`, the public URL of the API, used for the production health check.
 
 `GITHUB_TOKEN` is created by GitHub for each run, so it is not added by hand. The PostgreSQL passwords in `ci-pipeline.yml` are CI-only values for throwaway containers, not secrets.
 
