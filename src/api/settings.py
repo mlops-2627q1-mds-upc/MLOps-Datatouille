@@ -25,8 +25,12 @@ MAX_TEXT_LENGTH = 10_000  # Characters per message, far above a typical email bo
 MAX_BATCH_SIZE = 100  # Messages per prediction request
 DEFAULT_SPAM_THRESHOLD = 0.5  # Spam probability from which a message is labelled as spam
 CLOUD_SUMMARIZATION_URL = os.getenv("CLOUD_SUMMARIZATION_URL")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-3.8-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL") or "gemini-3.6-flash"
 CLOUD_CALLS_TIMEOUT = 30.0
+
+# Streamlit client: use a trusted API URL configured by the app operator.
+API_BASE_URL = os.getenv("API_BASE_URL") or "http://localhost:8000"
+UI_API_TIMEOUT = 90.0
 
 # Key required in the X-API-Key header by the CRUD endpoints of /predictions and /feedback.
 # When it is not set, those endpoints are disabled (503).

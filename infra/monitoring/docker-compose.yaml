@@ -1,0 +1,52 @@
+# Monitoring stack: Prometheus + Grafana + the model monitoring job.
+# From this directory:  docker compose up --build
+# Needs infra/monitoring/.env (copy env.example) and the reference (see README.md).
+name: imap-monitoring
+
+services:
+  monitor:
+    build:
+      context: ../..
+      dockerfile: infra/monitoring/Dockerfile
+    image: imap-monitor
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in infra/monitoring/.env}
+    volumes:
+      - ../../data:/app/data:rw
+    expose:
+      - "8001"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ${PROMETHEUS_CONFIG:-./prometheus.yml}:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"  # no authentication: never publish it beyond the host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # reach the API running on the host (Linux)
+    depends_on:
+      - monitor
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in infra/monitoring/.env}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      # Address of the host interface where Grafana listens. Localhost by default; on a server,
+      # the address of the VPN interface. Docker bypasses ufw, so avoid 0.0.0.0.
+      - "${GRAFANA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_BIND_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:

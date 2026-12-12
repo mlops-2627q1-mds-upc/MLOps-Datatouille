@@ -53,7 +53,7 @@ download -> clean -> validate_processed -> split -> train -> evaluate -> select
 ```bash
 git clone git@github.com:mlops-2627q1-mds-upc/MLOps-Datatouille.git
 cd MLOps-Datatouille
-python3.13 -m venv .venv && source .venv/bin/activate   # Python 3.13 (same as CI and Render)
+python3.12 -m venv .venv && source .venv/bin/activate   # Python 3.12
 pip install -r requirements.txt                   # installs deps + `-e .`
 
 cp env.example .env                               # MLflow (DagsHub) tracking URI + credentials
@@ -99,8 +99,8 @@ Pytest tests are standalone (not part of the DVC pipeline):
 # Fast suite: hermetic unit + integration tests, with coverage gate (>= 80%)
 pytest tests/unit tests/integration -v --cov=src --cov-fail-under=80
 
-# PostgreSQL integration tests (optional): throwaway database, for example a local container
-TEST_DATABASE_URL=postgresql+psycopg://postgres:test@localhost:5432/spam pytest tests/integration/test_prediction_store_postgres.py -v
+# PostgreSQL integration tests (optional): point TEST_DATABASE_URL at a dedicated test database
+TEST_DATABASE_URL='<throwaway-postgresql-url>' pytest tests/integration/test_prediction_store_postgres.py -v
 
 # Regression tests (need `dvc pull` or `dvc repro` first: data + trained models)
 for model in logreg naive_bayes linear_svm random_forest; do
@@ -138,15 +138,17 @@ The code is organized as follows:
 
 ### 5.1 Install the dependencies
 
-The project uses **Python 3.13**, the same version as the CI pipeline and the Render deployment. Some pinned dependencies (for example `great_expectations`) cannot be installed on Python 3.14.
+Use **Python 3.12** for local development and notebooks, the version that trained the registered models. 
+CI reads it from [`.python-version`](./.python-version), and both Docker images use it. Render runs the API image, so production uses it too. 
+A pickled model must be loaded with the Python that created it.
 
 ```bash
-python3.13 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt   # includes fastapi, uvicorn, SQLAlchemy and psycopg
 ```
 
-> **Note:** do not create the virtual environment inside a folder synchronized with a cloud service, such as the macOS *Desktop* or *Documents* folders with iCloud enabled. The service may remove the local copy of the installed packages, which makes Python block while importing them. In that case, create the environment elsewhere, for example `python3.13 -m venv ~/.venvs/datatouille`.
+> **Note:** do not create the virtual environment inside a folder synchronized with a cloud service, such as the macOS *Desktop* or *Documents* folders with iCloud enabled. The service may remove the local copy of the installed packages, which makes Python block while importing them. In that case, create the environment elsewhere, for example `python3.12 -m venv ~/.venvs/datatouille`.
 
 ### 5.2 Set the environment variables
 
@@ -161,11 +163,11 @@ cp env.example .env   # then fill in the values below
 | `MLFLOW_TRACKING_PASSWORD` | Yes | | DagsHub token |
 | `MLFLOW_MODEL_NAME` | No | `spam-classifier` | Registered model served by the API |
 | `MLFLOW_MODEL_ALIAS` | No | `production` | Alias of the version to serve |
-| `DATABASE_URL` | Yes | | PostgreSQL connection URL, in the form `postgresql://user:password@host:5432/database`. Without it, the API does not start |
+| `DATABASE_URL` | Yes, except with Docker Compose | | PostgreSQL connection URL, in the form `postgresql://user:password@host:5432/database`. Compose supplies its own URL for the local database |
 | `ADMIN_API_KEY` | No | | Secret key of the administration endpoints. If it is empty, those endpoints are disabled. See [Authentication of the administration endpoints](#57-authentication-of-the-administration-endpoints-admin_api_key) |
 | `GEMINI_API_KEY` | No | | Gemini API key, used for summaries |
-| `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model used for summaries |
-| `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `cloud=true`. Without `CLOUD_API_KEY` the cloud is not called |
+| `GEMINI_MODEL` | No | `gemini-3.6-flash` | Gemini model used for summaries |
+| `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `virtech=true`. Without `CLOUD_API_KEY` the cloud is not called |
 | `CLOUD_API_KEY` | No | | Key sent in the `X-API-Key` header to `CLOUD_SUMMARIZATION_URL`. It is separate from `ADMIN_API_KEY` |
 
 The `.env` file is ignored by Git and must never be committed, since it contains credentials. The variables are read **only when the application starts**: after changing `.env`, the API must be restarted.
@@ -199,6 +201,35 @@ INFO:     Application startup complete.
 With `--reload`, the application restarts, and downloads the model again, every time a Python file is saved. To run a long series of manual tests without modifying the code, start it without `--reload`.
 
 The interactive documentation is available at `http://localhost:8000/docs` (Swagger UI) and `http://localhost:8000/redoc`.
+
+#### Run the API and PostgreSQL with Docker Compose
+
+From the repository root, copy `env.example` to `.env` if you have not already done so, and configure MLflow access as described above. Then run:
+
+```bash
+docker compose -f docker/compose.yaml up --build
+```
+
+The API is available at `http://localhost:8080/docs`. Use port `8080` in the local client examples below if you start the API this way. Compose overrides any `DATABASE_URL` in `.env`, so the API writes to the local PostgreSQL container, not the Render database. The database is published on `127.0.0.1:5432` for host tools and persists in a named volume across container restarts. Don't run the PostgreSQL integration tests against a database whose rows you want to keep.
+
+#### Try the API in Streamlit
+
+With the [example environment configuration](./env.example), the local UI uses the
+[Render API](#7-public-api-deployment-render). No local FastAPI server is needed.
+Start Streamlit from the repository root:
+
+```bash
+python -m streamlit run src/api/streamlit_app.py --server.address 127.0.0.1
+```
+
+Open `http://127.0.0.1:8501`. Type a message or fill it with **Spam example** or **Not spam example**, then choose **Predict** or **Summarize**. Loading an example does not send an API request. The prediction shows **Spam** in red or **Not spam** in green, along with its confidence. Answer **Is it correct?** with **Yes** to confirm the label or **No** to submit the opposite label. A standalone summary does not accept feedback.
+
+To switch APIs, update `API_BASE_URL` in your existing `.env` and restart Streamlit.
+If `API_BASE_URL` is unset, the UI uses `http://localhost:8000`.
+
+Use sample text: predictions and feedback sent to Render are stored in its database.
+
+In **Administration**, choose **predictions** or **feedback**, then **List**, **View**, **Create**, **Update**, or **Delete**. Specify the page and row count when listing records. Enter the API's admin key for each protected request. Creating feedback uses the public endpoint and needs no key.
 
 ### 5.5 Endpoint reference
 
@@ -248,7 +279,7 @@ Query parameters:
 | Parameter | Default | Description |
 |---|---|---|
 | `summary` | `false` | When `true`, a summary is generated for every message |
-| `cloud` | `false` | When `true` together with `summary=true`, the cloud service is used directly instead of Gemini |
+| `virtech` | `false` | When `true` together with `summary=true`, the cloud service is used directly instead of Gemini |
 
 ```bash
 curl -X POST "http://localhost:8000/predict?summary=true" \
@@ -282,7 +313,7 @@ Example response (the field `summary` only appears when `summary=true`):
 
 #### Summarization: `POST /summarize`
 
-Summarizes a single message without classifying or storing it. It accepts the query parameter `cloud=true` to use the cloud service directly, and returns `502` when no service produces a summary.
+Summarizes a single message without classifying or storing it. It accepts the query parameter `virtech=true` to use the cloud service directly, and returns `502` when no service produces a summary.
 
 ```bash
 curl -X POST http://localhost:8000/summarize \
@@ -455,7 +486,7 @@ The repository includes a Postman collection with all the requests of the test s
 
 1. In Postman, select **Import** (top left) and choose the file.
 2. Open the collection *Datatouille IMAP Spam Detection API*, go to its **Variables** tab and set:
-   * `baseUrl`: `http://127.0.0.1:8000` locally, or `https://datatouille-api.onrender.com` for the deployment;
+   * `baseUrl`: `http://127.0.0.1:8000` locally, or `https://mlops-datatouille-api-latest.onrender.com` for the deployment;
    * `adminKey`: the value of `ADMIN_API_KEY`.
 
    Save the collection (*Ctrl/Cmd + S*). The key is not stored in the repository: each member sets it in their own Postman.
@@ -563,11 +594,11 @@ Regenerate and commit the file together with the changes of the API, so that the
 | `200` | Success |
 | `201` | A row was created (`POST /feedback`, `POST /predictions`) |
 | `204` | A row was deleted; the response has no body |
-| `400` | Invalid input rejected by the prediction logic, for example an empty list of messages. Other unexpected errors return `500` |
+| `400` | A `ValueError` occurred while processing a request that passed schema validation |
 | `401` | Missing or wrong `X-API-Key` header on an administration endpoint |
 | `404` | The prediction or the feedback entry does not exist |
 | `409` | The prediction already has feedback |
-| `422` | The request does not match the schema: body not sent as JSON, missing field, empty or too long message, unknown label, threshold or probability outside [0, 1]. The response body indicates the field (`loc`) and the reason (`msg`) |
+| `422` | The request does not match the schema: body not sent as JSON, missing field, empty list of messages (`{"texts": []}`), empty or too long message, unknown label, threshold or probability outside [0, 1]. The response body indicates the field (`loc`) and the reason (`msg`) |
 | `500` | Unexpected error, logged on the server without exposing its details |
 | `502` | `/summarize` could not obtain a summary from any service |
 | `503` | Model or database not available, or administration endpoints disabled because `ADMIN_API_KEY` is not set |
@@ -577,7 +608,7 @@ Regenerate and commit the file together with the changes of the API, so that the
 | Symptom | Cause and solution |
 |---|---|
 | `ModuleNotFoundError: No module named 'fastapi'`, with paths of another Python version in the traceback | The `uvicorn` of another Python installation was executed. Activate the virtual environment, install the dependencies with `python -m pip install -r requirements.txt` and start the API with `python -m uvicorn ...` |
-| `pip install` fails with dependency conflicts | The environment uses a Python version other than 3.13. Recreate it with `python3.13 -m venv` |
+| `pip install` fails with dependency conflicts | The environment uses a Python version other than 3.12. Recreate it with `python3.12 -m venv` |
 | Startup stops after `PROJ_ROOT path is: ...` and never completes | The virtual environment is inside a cloud-synchronized folder and its files are not available locally. Recreate it outside that folder (see section [5.1](#51-install-the-dependencies)) |
 | The API does not start: `DATABASE_URL environment variable is not configured` | Add `DATABASE_URL` to `.env` |
 | `401` on an administration endpoint | The `X-API-Key` header is missing, unticked in Postman, or its value differs from `ADMIN_API_KEY` |
@@ -646,19 +677,14 @@ The API described in [section 5](#5-api) is deployed on Render as a publicly acc
 
 | Resource | URL |
 |---|---|
-| Public API | **https://datatouille-api.onrender.com** |
-| Interactive documentation (Swagger UI) | **https://datatouille-api.onrender.com/docs** |
+| Public API | **https://mlops-datatouille-api-latest.onrender.com** |
+| Interactive documentation (Swagger UI) | **https://mlops-datatouille-api-latest.onrender.com/docs** |
 
 ### Deployment configuration
 
-The web service is connected to the GitHub repository and is redeployed automatically when its branch receives new commits. It uses Python `3.13.9`, configured through `.python-version`, and installs only the dependencies required for serving, listed in `requirements-render.txt`:
+The web service runs the API image that CI builds from `docker/Dockerfile` and pushes to GHCR (GitHub Container Registry), `ghcr.io/<org>/<repo>-api:latest`. Render does not build the code from the repository. The image uses Python 3.12 and installs the dependencies of `requirements-api.txt`. The package is public, so Render pulls it without credentials.
 
-```bash
-pip install -r requirements-render.txt                 # build command
-uvicorn src.api.api:app --host 0.0.0.0 --port $PORT    # start command
-```
-
-The server listens on the port assigned by Render, which provides the public HTTPS endpoint. This removes the need to expose a local development server or to maintain an external tunnel for the main API.
+The container starts the API with `uvicorn` on port `8080`. Render provides the public HTTPS endpoint. This removes the need to expose a local development server or to maintain an external tunnel for the main API.
 
 ### Environment configuration
 
@@ -672,17 +698,18 @@ The deployment reads the same environment variables as a local installation (see
 | `ADMIN_API_KEY` | Required to enable the administration endpoints. Same value as in the local `.env` files (see [Configuring the key](#configuring-the-key)) |
 | `CLOUD_API_KEY` | Key of the cloud summarization service. It is not the admin key |
 | `GEMINI_API_KEY`, `CLOUD_SUMMARIZATION_URL` | Summarization backends |
+| `GEMINI_MODEL` | Optional. Leave unset to use `gemini-3.6-flash`, or set it to `gemini-3.6-flash` if replacing a previous override |
 
 Saving a change in the *Environment* settings restarts the service with the new values.
 
 ### Using the public deployment
 
-The public deployment exposes exactly the endpoints of [section 5.5](#55-endpoint-reference), with the same request bodies, responses and status codes. Every example of this README, including the Postman collection of [section 5.8](#58-testing-the-api-with-postman), works against the deployment by replacing `http://127.0.0.1:8000` with `https://datatouille-api.onrender.com`. The administration endpoints then require the key configured on Render.
+The public deployment exposes exactly the endpoints of [section 5.5](#55-endpoint-reference), with the same request bodies, responses and status codes. Every example of this README, including the Postman collection of [section 5.8](#58-testing-the-api-with-postman), works against the deployment by replacing `http://127.0.0.1:8000` with `https://mlops-datatouille-api-latest.onrender.com`. The administration endpoints then require the key configured on Render.
 
 ```bash
-curl https://datatouille-api.onrender.com/health
+curl https://mlops-datatouille-api-latest.onrender.com/health
 
-curl -X POST "https://datatouille-api.onrender.com/predict?summary=true" \
+curl -X POST "https://mlops-datatouille-api-latest.onrender.com/predict?summary=true" \
   -H "Content-Type: application/json" \
   -d '{"texts": ["Congratulations! You have won a free iPhone!",
                  "Hi, the project meeting is scheduled for tomorrow."],
@@ -691,7 +718,9 @@ curl -X POST "https://datatouille-api.onrender.com/predict?summary=true" \
 
 ### Deploying a new version
 
-1. Merge the changes into the branch deployed by Render. Render builds and starts the new version automatically.
+CI does not deploy to Render (EDN-011). Merging a PR from `dev` to `main` runs the CI checks and publishes the API image to GHCR (see [section 10](#10-ci)). A team member then deploys by hand:
+
+1. Wait for the `Docker Image` workflow on `main` to finish. Then, in the Render dashboard, open the service and select *Manual Deploy* → *Deploy latest reference*.
 2. Check the logs of the service in the Render dashboard. The deployment is ready when they show `Loaded model ...`, `Prediction database (PostgreSQL) ready` and `Application startup complete`.
 3. Verify the service with `GET /health`, and the protection of the administration endpoints with `GET /predictions` without the key (`401`) and with it (`200`).
 4. If the endpoints changed, regenerate the OpenAPI specification (see [section 5.9](#59-openapi-specification-and-swagger-editor)).
@@ -725,12 +754,26 @@ mypy src            # config in [tool.mypy] in pyproject.toml
 
 ## 10. CI
 
-CI runs the pipeline-level checks via `.github/workflows/ci-pipeline.yml`, with test scope depending on the merge level:
+CI and CD run in three workflows under `.github/workflows/`, plus Dependabot. The checks depend on the merge level (EDN-003). The design choices are in EDN-009 and EDN-011.
 
-| Merge                  | Job                             | Runs                                                                          |
-|------------------------|---------------------------------|-------------------------------------------------------------------------------|
-| Task branch → `dev`    | Fast Feedback & Code Integration| Ruff, mypy, hermetic unit + integration tests, coverage gate                      |
-| `dev` → `main`         | Comprehensive Pre-Production Validation | Enforces source branch is `dev`; re-runs Ruff + mypy; `dvc pull`; full-file GE validation; regression loop for the 4 models; full unit + integration suite |
+| Workflow / file | Job | Trigger | Merge level | Runs |
+|---|---|---|---|---|
+| `ci-pipeline.yml` | Fast Feedback & Code Integration | PR to `dev` | Task branch → `dev` | Ruff, mypy, unit + integration tests with an 80% coverage gate. A throwaway PostgreSQL service container runs the PostgreSQL integration tests |
+| `ci-pipeline.yml` | Comprehensive Pre-Production Validation | PR to `main` | `dev` → `main` | Fails if the source branch is not `dev`; Ruff + mypy; `dvc pull`; DVC metrics and params diff against `main`, posted as a sticky PR comment (informative only); full-file Great Expectations validation; regression tests for the 4 models; unit + integration tests |
+| `ci-pipeline.yml` | API image startup & latency (REQ-NF-10) | PR to `main` | `dev` → `main` | Builds `docker/Dockerfile`, starts it against a throwaway PostgreSQL and the MLflow Registry, waits up to 120 s for `/health`, then runs `tests/performance` with 200 requests. The latency record is a workflow artifact |
+| `docker-image.yml` | Build API image (push on main) | PR to `dev` or `main` that changes `src/**`, `docker/**` or `requirements-api.txt`; push to `main` | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds the API image only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-api` with tags `latest` and `sha-<short>` |
+| `docker-image-monitor.yml` | Build monitor image (push on main) | PR to `dev` or `main`, or push to `main`, that changes the files of the monitor image | Task branch → `dev`, `dev` → `main`, after merge to `main` | On PRs: builds `infra/monitoring/Dockerfile` only. On push to `main`: builds and pushes `ghcr.io/<org>/<repo>-monitor` with tags `latest` and `sha-<short>` |
+| `dependabot.yml` | (Dependabot, not a workflow) | Weekly schedule | Opens PRs to `dev` | Update PRs for GitHub Actions and pip dependencies, at most 3 open PRs per ecosystem. Each PR runs the task branch → `dev` checks |
+
+A new push to a PR cancels the `ci-pipeline.yml` run still in progress for it.
+
+**Required repository secrets** (*Settings → Secrets and variables → Actions*):
+
+* `DAGSHUB_TOKEN`: DagsHub token. It gives access to the DVC remote (`dvc pull` and the metrics diff). The latency job also uses it as the MLflow password, because MLflow runs on DagsHub.
+* `MLFLOW_TRACKING_URI`: the MLflow server on DagsHub (`https://dagshub.com/<owner>/<repo>.mlflow`). The latency job loads the model from its Model Registry.
+* `MLFLOW_TRACKING_USERNAME`: the DagsHub username of the owner of `DAGSHUB_TOKEN`. DagsHub only accepts a token together with the username of its owner.
+
+`GITHUB_TOKEN` is created by GitHub for each run, so it is not added by hand. The PostgreSQL passwords in `ci-pipeline.yml` are CI-only values for throwaway containers, not secrets.
 
 ## 11. Project organization
 
@@ -762,7 +805,7 @@ CI runs the pipeline-level checks via `.github/workflows/ci-pipeline.yml`, with 
 │   ├── data/             <- Download, cleaning, validation, and splitting
 │   ├── database/         <- PostgreSQL connection, ORM models and storage of predictions and feedback
 │   ├── modeling/         <- Training, evaluation, selection, explanation, and tracking
-│   ├── monitoring/       <- Data drift detection and performance monitoring (Reserved for Milestone 6)
+│   ├── monitoring/       <- Drift detection, feedback performance and Prometheus exporter (see `infra/monitoring/`)
 │   ├── config.py         <- Paths and tool settings
 │   └── emissions.py      <- Energy and CO2 tracking
 ├── tests/

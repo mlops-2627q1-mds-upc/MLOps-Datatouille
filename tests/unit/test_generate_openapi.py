@@ -30,7 +30,7 @@ def test_generated_specification_is_current(tmp_path: Path) -> None:
     assert datetime.fromisoformat(schema["info"]["x-last-updated"]).tzinfo is not None
     assert f"Version {API_VERSION}" in schema["info"]["description"]
     assert [server["url"] for server in schema["servers"]] == [
-        "https://datatouille-api.onrender.com",
+        "https://mlops-datatouille-api-latest.onrender.com",
         "http://127.0.0.1:8000",
     ]
     assert {"/predict", "/summarize", "/feedback", "/predictions"} <= set(schema["paths"])

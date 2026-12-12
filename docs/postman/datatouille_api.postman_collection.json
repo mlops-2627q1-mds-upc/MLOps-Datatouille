@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Datatouille IMAP Spam Detection API",
-    "description": "Requests of every endpoint of the IMAP Spam Detection API, in the order of the test sequence of the README.\n\nBefore running it, open the collection, go to the **Variables** tab and set `baseUrl` (`http://127.0.0.1:8000` locally or `https://datatouille-api.onrender.com`) and `adminKey` (the value of `ADMIN_API_KEY`). The variables `A`, `B`, `C`, `F` and `G` are filled in automatically.\n\nThe requests create rows in the database and the *Cleanup* folder deletes them at the end.",
+    "description": "Requests of every endpoint of the IMAP Spam Detection API, in the order of the test sequence of the README.\n\nBefore running it, open the collection, go to the **Variables** tab and set `baseUrl` (`http://127.0.0.1:8000` locally or `https://mlops-datatouille-api-latest.onrender.com`) and `adminKey` (the value of `ADMIN_API_KEY`). The variables `A`, `B`, `C`, `F` and `G` are filled in automatically.\n\nThe requests create rows in the database and the *Cleanup* folder deletes them at the end.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [

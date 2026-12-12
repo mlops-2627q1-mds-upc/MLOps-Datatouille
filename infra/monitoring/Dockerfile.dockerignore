@@ -1,0 +1,8 @@
+# Allowlist: nothing else (.env, data, models, .git) enters the build context.
+*
+!requirements-monitoring.txt
+!src/__init__.py
+!src/config.py
+!src/database/
+!src/monitoring/
+**/__pycache__

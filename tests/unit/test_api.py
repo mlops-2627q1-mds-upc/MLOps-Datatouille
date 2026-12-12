@@ -168,7 +168,7 @@ def test_predict_single_message(client: TestClient) -> None:
     assert result["prediction_id"] >= 1
 
 
-@pytest.mark.parametrize("query", ["", "?summary=false", "?cloud=true"])
+@pytest.mark.parametrize("query", ["", "?summary=false", "?virtech=true"])
 def test_predict_omits_summary_unless_requested(
     client: TestClient, summary_calls: None, query: str
 ) -> None:
@@ -218,7 +218,7 @@ def test_predict_rejects_invalid_summary_flag(client: TestClient) -> None:
 
 def test_predict_cloud_directly(client: TestClient, summary_calls: None) -> None:
     """Cloud mode skips Gemini and sends the original message as JSON."""
-    response = client.post("/predict?summary=true&cloud=true", json={"texts": [CONTACT_MESSAGE]})
+    response = client.post("/predict?summary=true&virtech=true", json={"texts": [CONTACT_MESSAGE]})
     assert response.status_code == 200
     assert response.json()["predictions"][0]["summary"] == "Cloud summary"
     api.genai.Client.assert_not_called()
@@ -275,7 +275,7 @@ def test_predict_handles_invalid_cloud_response(
     """An invalid cloud response leaves the prediction intact without a summary."""
     response = httpx.Response(200, json=payload, request=httpx.Request("POST", CLOUD_URL))
     monkeypatch.setattr(api.httpx.post, "return_value", response)
-    result = client.post("/predict?summary=true&cloud=true", json={"texts": [SPAM_MESSAGE]})
+    result = client.post("/predict?summary=true&virtech=true", json={"texts": [SPAM_MESSAGE]})
     assert result.status_code == 200
     assert result.json()["predictions"][0]["summary"] is None
     assert result.json()["predictions"][0]["prediction_id"] >= 1
@@ -310,7 +310,7 @@ def test_predict_handles_cloud_http_and_json_errors(
 ) -> None:
     """Cloud HTTP failures and malformed JSON do not prevent classification."""
     monkeypatch.setattr(api.httpx.post, "return_value", cloud_response)
-    response = client.post("/predict?summary=true&cloud=true", json={"texts": [SPAM_MESSAGE]})
+    response = client.post("/predict?summary=true&virtech=true", json={"texts": [SPAM_MESSAGE]})
     assert response.status_code == 200
     assert response.json()["predictions"][0]["summary"] is None
 
@@ -385,7 +385,7 @@ def test_summarize_uses_gemini(client: TestClient, summary_calls: None) -> None:
 
 def test_summarize_cloud_directly(client: TestClient, summary_calls: None) -> None:
     """Cloud mode skips Gemini and sends the original message as JSON."""
-    response = client.post("/summarize?cloud=true", json={"text": CONTACT_MESSAGE})
+    response = client.post("/summarize?virtech=true", json={"text": CONTACT_MESSAGE})
     assert response.status_code == 200
     assert response.json() == {"summary": "Cloud summary"}
     api.genai.Client.assert_not_called()
@@ -405,7 +405,7 @@ def test_summarize_cloud_skipped_without_cloud_api_key(
 ) -> None:
     """Without CLOUD_API_KEY the cloud service is not called and no summary is returned."""
     monkeypatch.setattr(api, "CLOUD_API_KEY", None)
-    response = client.post("/summarize?cloud=true", json={"text": CONTACT_MESSAGE})
+    response = client.post("/summarize?virtech=true", json={"text": CONTACT_MESSAGE})
     assert response.status_code == 502
     api.httpx.post.assert_not_called()
     assert "Cloud summarization API key is not configured" in caplog.text
@@ -493,7 +493,7 @@ def test_summarize_falls_back_when_gemini_client_fails(
     assert response.json() == {"summary": "Cloud summary"}
 
 
-@pytest.mark.parametrize("query", ["", "?cloud=true"])
+@pytest.mark.parametrize("query", ["", "?virtech=true"])
 @pytest.mark.parametrize(
     "cloud_error",
     [httpx.ConnectError("unavailable"), httpx.ReadTimeout("timed out")],
@@ -515,7 +515,7 @@ def test_summarize_returns_502_when_cloud_is_not_configured(
 ) -> None:
     """Test of the 502 response in cloud mode without a configured URL."""
     monkeypatch.setattr(api, "CLOUD_SUMMARIZATION_URL", None)
-    response = client.post("/summarize?cloud=true", json={"text": NOT_SPAM_MESSAGE})
+    response = client.post("/summarize?virtech=true", json={"text": NOT_SPAM_MESSAGE})
     assert response.status_code == 502
     api.httpx.post.assert_not_called()
 
@@ -794,3 +794,37 @@ def test_openapi_marks_only_admin_endpoints_with_the_api_key() -> None:
         ("PUT", "/feedback/{feedback_id}"),
         ("DELETE", "/feedback/{feedback_id}"),
     }
+
+
+def test_metrics_exposes_request_and_prediction_counters(client: TestClient) -> None:
+    """Test of /metrics: Prometheus format, route templates and prediction counters."""
+    predict(client, [SPAM_MESSAGE, NOT_SPAM_MESSAGE])
+    client.get("/does-not-exist")
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    body = response.text
+    assert 'http_requests_total{method="POST",path="/predict",status="200"}' in body
+    assert 'http_requests_total{method="GET",path="unmatched",status="404"}' in body
+    assert "http_request_duration_seconds_bucket" in body
+    assert "spam_predictions_total" in body
+    assert "process_resident_memory_bytes" in body
+
+
+def test_metrics_is_not_in_the_openapi_schema(client: TestClient) -> None:
+    """Test that the operational /metrics endpoint is not part of the public API contract."""
+    assert "/metrics" not in client.get("/openapi.json").json()["paths"]
+
+
+def test_metrics_record_unexpected_errors_as_500(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that a request that fails with an unhandled error is counted with status 500."""
+
+    def fail(*args: object) -> None:
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(api, "predict_messages", fail)
+    assert client.post("/predict", json={"texts": ["hello"]}).status_code == 500
+    body = client.get("/metrics").text
+    assert 'http_requests_total{method="POST",path="/predict",status="500"}' in body

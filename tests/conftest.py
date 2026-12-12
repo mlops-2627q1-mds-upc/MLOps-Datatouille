@@ -16,7 +16,8 @@ from src.modeling.train import TEXT_COL, build_pipeline, get_count_columns
 
 
 @pytest.fixture
-def sample_df():
+def sample_df() -> pd.DataFrame:
+    """Provide labeled spam and ham messages with duplicates for preprocessing tests."""
     return pd.DataFrame(
         {
             "text": [

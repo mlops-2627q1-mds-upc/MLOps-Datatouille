@@ -24,6 +24,7 @@ from google.genai import errors, types
 import httpx
 import httpx2
 
+from src.api.metrics import PREDICTION_COUNT, metrics_middleware, render_metrics
 from src.api.model_loader import LoadedModel, ModelLoadError, load_production_model
 from src.api.schemas import (
     FeedbackRecordResponse,
@@ -177,6 +178,7 @@ app = FastAPI(
     openapi_tags=TAGS_METADATA,
     lifespan=lifespan,
 )
+app.middleware("http")(metrics_middleware)
 
 
 @app.exception_handler(InvalidInputError)
@@ -284,6 +286,17 @@ def health(request: Request) -> HealthResponse:
     )
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    """
+    Expose the Prometheus metrics of the API.
+
+    Returns:
+        Metrics in the Prometheus text format.
+    """
+    return render_metrics()
+
+
 @app.get("/model", tags=["Model"], response_model=ModelInfoResponse)
 def model_info(model: LoadedModel = Depends(get_model)) -> ModelInfoResponse:
     """
@@ -300,7 +313,7 @@ def model_info(model: LoadedModel = Depends(get_model)) -> ModelInfoResponse:
     )
 
 
-def summarize_with_cloud(text: str) -> str | None:
+def summarize_with_virtech(text: str) -> str | None:
     """
     Request a summary from the configured cloud service in the Virtech.
 
@@ -391,7 +404,7 @@ def generate_summary(client: genai.Client | None, text: str) -> str | None:
     if client is not None:
         summary_text = summarize_with_gemini(client, anonymized_text_to_gemini, SUMMARY_CONFIG)
     if summary_text is None:
-        summary_text = summarize_with_cloud(text)
+        summary_text = summarize_with_virtech(text)
     return summary_text
 
 
@@ -403,7 +416,7 @@ def generate_summary(client: genai.Client | None, text: str) -> str | None:
 )
 def predict(
     payload: PredictionRequest,
-    cloud: bool = False,
+    virtech: bool = False,
     summary: bool = False,
     model: LoadedModel = Depends(get_model),
     store: PostgresPredictionStore = Depends(get_prediction_store),
@@ -413,7 +426,7 @@ def predict(
 
     Args:
         payload: Messages and classification threshold.
-        cloud: Use the cloud summarizer directly instead of Gemini.
+        virtech: Use the Virtech summarizer directly instead of Gemini.
         model: Loaded classifier.
         store: Prediction storage.
 
@@ -425,8 +438,10 @@ def predict(
     prediction_ids = store.add_predictions(
         predictions, payload.threshold, model.name, model.version
     )
+    for prediction in predictions:
+        PREDICTION_COUNT.labels(prediction.label).inc()
 
-    client = create_gemini_client() if summary and not cloud else None
+    client = create_gemini_client() if summary and not virtech else None
 
     # Build the list of results by mapping predictions and their summaries
     results = []
@@ -462,13 +477,13 @@ def predict(
         502: {"description": "Summary service Unavaiable"},
     },
 )
-def summary(payload: SummaryRequest, cloud: bool = False) -> SummaryResponse:
+def summary(payload: SummaryRequest, virtech: bool = False) -> SummaryResponse:
     """
-    Summarize a message with Gemini, falling back to our cloud service.
+    Summarize a message with Gemini, falling back to our cloud virtech service.
 
     Args:
         payload: Message to summarize.
-        cloud: Use our cloud service directly instead of Gemini.
+        virtech: Use our cloud service directly instead of Gemini.
 
     Returns:
         The generated summary.
@@ -477,7 +492,7 @@ def summary(payload: SummaryRequest, cloud: bool = False) -> SummaryResponse:
         HTTPException: If no service returns a summary (502).
     """
 
-    client = None if cloud else create_gemini_client()
+    client = None if virtech else create_gemini_client()
     summary_text = generate_summary(client, payload.text)
 
     if summary_text is None:
