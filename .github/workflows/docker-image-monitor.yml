@@ -68,7 +68,7 @@ jobs:
       # The Dockerfile is in infra/monitoring/ but its context is the root of the repo.
       # A separate cache scope keeps this image from evicting the cache of the API image.
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: infra/monitoring/Dockerfile

@@ -227,7 +227,7 @@ jobs:
 
       # Read-only use of the cache written by docker-image.yml, so this job never evicts it.
       - name: Build API image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
