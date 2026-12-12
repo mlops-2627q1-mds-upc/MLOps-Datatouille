@@ -277,7 +277,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version-file: '.python-version'
           cache: 'pip'
 
       # tests/conftest.py imports the training code, so the full requirements are needed.
