@@ -769,8 +769,9 @@ A new push to a PR cancels the `ci-pipeline.yml` run still in progress for it.
 
 **Required repository secrets** (*Settings → Secrets and variables → Actions*):
 
-* `DAGSHUB_TOKEN`: DVC remote access (`dvc pull` and the metrics diff).
-* `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD`: the API image loads the model from the MLflow Registry in the latency job.
+* `DAGSHUB_TOKEN`: DagsHub token. It gives access to the DVC remote (`dvc pull` and the metrics diff). The latency job also uses it as the MLflow password, because MLflow runs on DagsHub.
+* `MLFLOW_TRACKING_URI`: the MLflow server on DagsHub (`https://dagshub.com/<owner>/<repo>.mlflow`). The latency job loads the model from its Model Registry.
+* `MLFLOW_TRACKING_USERNAME`: the DagsHub username of the owner of `DAGSHUB_TOKEN`. DagsHub only accepts a token together with the username of its owner.
 
 `GITHUB_TOKEN` is created by GitHub for each run, so it is not added by hand. The PostgreSQL passwords in `ci-pipeline.yml` are CI-only values for throwaway containers, not secrets.
 

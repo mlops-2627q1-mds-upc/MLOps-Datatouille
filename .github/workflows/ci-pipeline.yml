@@ -206,14 +206,15 @@ jobs:
         uses: actions/checkout@v4
 
       # The API cannot start without the model, so fail early with a clear message.
+      # MLflow runs on DagsHub, so the DagsHub token of the DVC remote is the MLflow password.
       - name: Check MLflow secrets
         env:
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
         run: |
           missing=""
-          for name in MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME MLFLOW_TRACKING_PASSWORD; do
+          for name in MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME DAGSHUB_TOKEN; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
@@ -242,7 +243,7 @@ jobs:
           DATABASE_URL: postgresql://ci:ci-only-password@postgres:5432/spam_latency
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
         run: |
           docker run -d --name "$API_CONTAINER" \
             --network "${{ job.services.postgres.network }}" \
