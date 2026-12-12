@@ -9,8 +9,7 @@ skipped without it. Each request stores a row in the API's database, so the API 
 throwaway database, never the production one. The helper tests always run.
 
 Optional variables: LATENCY_REQUESTS (default 1000), LATENCY_CONCURRENCY (default 10)
-and LATENCY_WARMUP (default 20). Each run appends a record to -->
-reports/latency/latency_runs.jsonl.
+and LATENCY_WARMUP (default 20). Each run appends a record to reports/latency/latency_runs.jsonl.
 """
 
 from concurrent.futures import ThreadPoolExecutor

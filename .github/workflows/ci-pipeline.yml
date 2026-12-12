@@ -6,6 +6,11 @@ on:
       - main
       - dev
 
+# One run per PR: a new push cancels the run still in progress for the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # JOB 1: TASK BRANCH -> DEV
   fast-feedback-integration:
@@ -13,12 +18,29 @@ jobs:
     if: github.base_ref == 'dev'
     runs-on: ubuntu-latest
 
+    # Throwaway PostgreSQL for tests/integration/test_prediction_store_postgres.py.
+    # The credentials are CI-only values for this ephemeral container, not secrets.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: spam_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d spam_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version-file: '.python-version'
           cache: 'pip'
@@ -39,6 +61,9 @@ jobs:
 
       - name: Run Unit and Integration Tests
         # `test_processed_data` self-skips when DVC data is not checked out.
+        # TEST_DATABASE_URL enables the PostgreSQL tests against the `postgres` service.
+        env:
+          TEST_DATABASE_URL: postgresql://ci:ci-only-password@localhost:5432/spam_test
         run: |
           pytest tests/unit tests/integration -v --cov=src --cov-fail-under=80
 
@@ -47,20 +72,29 @@ jobs:
     name: Comprehensive Pre-Production Validation
     if: github.base_ref == 'main'
     runs-on: ubuntu-latest
+    # pull-requests: write is only for the sticky metrics-diff comment.
+    permissions:
+      contents: read
+      pull-requests: write
 
     steps:
       - name: Enforce PR source branch
         if: github.head_ref != 'dev'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           echo "Error: Pull requests targeting 'main' are only allowed from the 'dev' branch."
-          echo "Current source branch is: ${{ github.head_ref }}"
+          echo "Current source branch is: $HEAD_REF"
           exit 1
 
       - name: Checkout Repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
+        with:
+          # Full history so the base branch ref is available for the DVC diffs.
+          fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version-file: '.python-version'
           cache: 'pip'
@@ -86,7 +120,44 @@ jobs:
 
       - name: Pull data and models
         run: dvc pull
-        
+
+      # Informative only: an empty diff or a DVC read error never fails the job.
+      # DVC streams the base branch metrics from the remote, so no extra fetch is needed.
+      - name: Model metrics and params diff against base branch
+        env:
+          BASE_REV: origin/${{ github.base_ref }}
+          REPORT: ${{ runner.temp }}/model-diff.md
+        run: |
+          failed=""
+          render_diff() {
+            local out
+            if ! out=$(dvc "$1" diff "$BASE_REV" --md); then
+              failed="$failed $1"
+              echo "_\`dvc $1 diff\` failed, see the job log._"
+            elif [ "$(grep -c '^|' <<< "$out")" -le 2 ]; then
+              echo "_No $1 changes._"
+            else
+              echo "$out"
+            fi
+          }
+          {
+            echo "## Model metrics and params: \`$BASE_REV\` vs this PR"
+            echo
+            echo "### Metrics"
+            render_diff metrics
+            echo
+            echo "### Params"
+            render_diff params
+          } > "$REPORT"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then echo "::warning::dvc diff failed for:$failed"; fi
+
+      - name: Post metrics diff as sticky PR comment
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: dvc-model-diff
+          path: ${{ runner.temp }}/model-diff.md
+
       - name: Full data validation (Great Expectations)
         run: python -m src.data.gx_context_configuration
         
@@ -98,3 +169,140 @@ jobs:
           
       - name: Unit and integration tests
         run: pytest tests/unit tests/integration -v
+
+  # JOB 3: DEV -> MAIN (packaged API)
+  # Starts the docker/Dockerfile image against a throwaway PostgreSQL and the MLflow Registry,
+  # then checks REQ-NF-10 (p95 latency of POST /predict) against the running container.
+  api-image-latency:
+    name: API image startup & latency (REQ-NF-10)
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    # Each /predict stores a row, so the API writes to this tmp database, never production.
+    # The credentials are CI-only values for this tmp container, not secrets.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: spam_latency
+        options: >-
+          --health-cmd "pg_isready -U ci -d spam_latency"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      API_IMAGE: imap-api:ci
+      API_CONTAINER: imap-api-ci
+      API_URL: http://localhost:8080
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # The API cannot start without the model, so fail early with a clear message.
+      # MLflow runs on DagsHub, so the DagsHub token of the DVC remote is the MLflow password.
+      - name: Check MLflow secrets
+        env:
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          missing=""
+          for name in MLFLOW_TRACKING_URI MLFLOW_TRACKING_USERNAME DAGSHUB_TOKEN; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Read-only use of the cache written by docker-image.yml, so this job never evicts it.
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          load: true
+          tags: ${{ env.API_IMAGE }}
+          cache-from: type=gha
+
+      # The container joins the network of the service containers and reaches the database
+      # by its service name, as the `db` service in docker/compose.yaml.
+      - name: Start API container
+        env:
+          DATABASE_URL: postgresql://ci:ci-only-password@postgres:5432/spam_latency
+          MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          docker run -d --name "$API_CONTAINER" \
+            --network "${{ job.services.postgres.network }}" \
+            -p 8080:8080 \
+            -e DATABASE_URL \
+            -e MLFLOW_TRACKING_URI \
+            -e MLFLOW_TRACKING_USERNAME \
+            -e MLFLOW_TRACKING_PASSWORD \
+            "$API_IMAGE"
+
+      # /health only answers once the lifespan has loaded the model and prepared the database.
+      - name: Wait for API health
+        env:
+          HEALTH_TIMEOUT_S: 120
+        run: |
+          deadline=$((SECONDS + HEALTH_TIMEOUT_S))
+          until curl -fsS "$API_URL/health"; do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$API_CONTAINER")" != "true" ]; then
+              echo "::error::API container exited during startup"
+              docker logs "$API_CONTAINER"
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::API not healthy after ${HEALTH_TIMEOUT_S}s"
+              docker logs "$API_CONTAINER"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: '.python-version'
+          cache: 'pip'
+
+      # tests/conftest.py imports the training code, so the full requirements are needed.
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Latency test (REQ-NF-10)
+        env:
+          LATENCY_TEST_URL: ${{ env.API_URL }}
+          LATENCY_REQUESTS: 200
+        run: pytest tests/performance -v
+
+      - name: API container logs
+        if: failure()
+        run: docker logs "$API_CONTAINER" || true
+
+      # Kept as a workflow artifact only: reports/ is never committed from CI.
+      - name: Upload latency record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: latency-runs
+          path: reports/latency/latency_runs.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
