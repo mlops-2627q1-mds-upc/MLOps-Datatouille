@@ -5,7 +5,7 @@ fastapi==0.143.2
 uvicorn[standard]==0.54.0
 httpx==0.28.1
 httpx2==2.14.0
-google-genai==3.0.0
+google-genai==3.8.0
 mlflow==3.16.1
 scikit-learn==1.7.2
 numpy==2.2.6
