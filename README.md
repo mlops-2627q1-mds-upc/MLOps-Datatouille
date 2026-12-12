@@ -53,7 +53,7 @@ download -> clean -> validate_processed -> split -> train -> evaluate -> select
 ```bash
 git clone git@github.com:mlops-2627q1-mds-upc/MLOps-Datatouille.git
 cd MLOps-Datatouille
-python3.12 -m venv .venv && source .venv/bin/activate   # Python 3.12 (same as CI, Docker and Render)
+python3.12 -m venv .venv && source .venv/bin/activate   # Python 3.12
 pip install -r requirements.txt                   # installs deps + `-e .`
 
 cp env.example .env                               # MLflow (DagsHub) tracking URI + credentials
@@ -99,8 +99,8 @@ Pytest tests are standalone (not part of the DVC pipeline):
 # Fast suite: hermetic unit + integration tests, with coverage gate (>= 80%)
 pytest tests/unit tests/integration -v --cov=src --cov-fail-under=80
 
-# PostgreSQL integration tests (optional): throwaway database, for example a local container
-TEST_DATABASE_URL=postgresql+psycopg://postgres:test@localhost:5432/spam pytest tests/integration/test_prediction_store_postgres.py -v
+# PostgreSQL integration tests (optional): point TEST_DATABASE_URL at a dedicated test database
+TEST_DATABASE_URL='<throwaway-postgresql-url>' pytest tests/integration/test_prediction_store_postgres.py -v
 
 # Regression tests (need `dvc pull` or `dvc repro` first: data + trained models)
 for model in logreg naive_bayes linear_svm random_forest; do
@@ -138,7 +138,9 @@ The code is organized as follows:
 
 ### 5.1 Install the dependencies
 
-The project uses **Python 3.12**, the version that trained the registered models. The CI pipeline, the Docker images and the Render deployment use the same version, because a pickled model must be loaded with the Python that created it.
+Use **Python 3.12** for local development and notebooks, the version that trained the registered models. 
+CI reads it from [`.python-version`](./.python-version), and both Docker images use it. Render runs the API image, so production uses it too. 
+A pickled model must be loaded with the Python that created it.
 
 ```bash
 python3.12 -m venv .venv
@@ -161,10 +163,10 @@ cp env.example .env   # then fill in the values below
 | `MLFLOW_TRACKING_PASSWORD` | Yes | | DagsHub token |
 | `MLFLOW_MODEL_NAME` | No | `spam-classifier` | Registered model served by the API |
 | `MLFLOW_MODEL_ALIAS` | No | `production` | Alias of the version to serve |
-| `DATABASE_URL` | Yes | | PostgreSQL connection URL, in the form `postgresql://user:password@host:5432/database`. Without it, the API does not start |
+| `DATABASE_URL` | Yes, except with Docker Compose | | PostgreSQL connection URL, in the form `postgresql://user:password@host:5432/database`. Compose supplies its own URL for the local database |
 | `ADMIN_API_KEY` | No | | Secret key of the administration endpoints. If it is empty, those endpoints are disabled. See [Authentication of the administration endpoints](#57-authentication-of-the-administration-endpoints-admin_api_key) |
 | `GEMINI_API_KEY` | No | | Gemini API key, used for summaries |
-| `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model used for summaries |
+| `GEMINI_MODEL` | No | `gemini-3.6-flash` | Gemini model used for summaries |
 | `CLOUD_SUMMARIZATION_URL` | No | | Cloud summarization endpoint (Virtech), used as fallback or when `virtech=true`. Without `CLOUD_API_KEY` the cloud is not called |
 | `CLOUD_API_KEY` | No | | Key sent in the `X-API-Key` header to `CLOUD_SUMMARIZATION_URL`. It is separate from `ADMIN_API_KEY` |
 
@@ -199,6 +201,16 @@ INFO:     Application startup complete.
 With `--reload`, the application restarts, and downloads the model again, every time a Python file is saved. To run a long series of manual tests without modifying the code, start it without `--reload`.
 
 The interactive documentation is available at `http://localhost:8000/docs` (Swagger UI) and `http://localhost:8000/redoc`.
+
+#### Run the API and PostgreSQL with Docker Compose
+
+From the repository root, copy `env.example` to `.env` if you have not already done so, and configure MLflow access as described above. Then run:
+
+```bash
+docker compose -f docker/compose.yaml up --build
+```
+
+The API is available at `http://localhost:8080/docs`. Use port `8080` in the local client examples below if you start the API this way. Compose overrides any `DATABASE_URL` in `.env`, so the API writes to the local PostgreSQL container, not the Render database. The database is published on `127.0.0.1:5432` for host tools and persists in a named volume across container restarts. Don't run the PostgreSQL integration tests against a database whose rows you want to keep.
 
 #### Try the API in Streamlit
 
@@ -582,11 +594,11 @@ Regenerate and commit the file together with the changes of the API, so that the
 | `200` | Success |
 | `201` | A row was created (`POST /feedback`, `POST /predictions`) |
 | `204` | A row was deleted; the response has no body |
-| `400` | Invalid input rejected by the prediction logic, for example an empty list of messages. Other unexpected errors return `500` |
+| `400` | A `ValueError` occurred while processing a request that passed schema validation |
 | `401` | Missing or wrong `X-API-Key` header on an administration endpoint |
 | `404` | The prediction or the feedback entry does not exist |
 | `409` | The prediction already has feedback |
-| `422` | The request does not match the schema: body not sent as JSON, missing field, empty or too long message, unknown label, threshold or probability outside [0, 1]. The response body indicates the field (`loc`) and the reason (`msg`) |
+| `422` | The request does not match the schema: body not sent as JSON, missing field, empty list of messages (`{"texts": []}`), empty or too long message, unknown label, threshold or probability outside [0, 1]. The response body indicates the field (`loc`) and the reason (`msg`) |
 | `500` | Unexpected error, logged on the server without exposing its details |
 | `502` | `/summarize` could not obtain a summary from any service |
 | `503` | Model or database not available, or administration endpoints disabled because `ADMIN_API_KEY` is not set |
@@ -686,6 +698,7 @@ The deployment reads the same environment variables as a local installation (see
 | `ADMIN_API_KEY` | Required to enable the administration endpoints. Same value as in the local `.env` files (see [Configuring the key](#configuring-the-key)) |
 | `CLOUD_API_KEY` | Key of the cloud summarization service. It is not the admin key |
 | `GEMINI_API_KEY`, `CLOUD_SUMMARIZATION_URL` | Summarization backends |
+| `GEMINI_MODEL` | Optional. Leave unset to use `gemini-3.6-flash`, or set it to `gemini-3.6-flash` if replacing a previous override |
 
 Saving a change in the *Environment* settings restarts the service with the new values.
 
