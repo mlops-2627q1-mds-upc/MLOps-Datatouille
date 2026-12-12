@@ -1,9 +1,10 @@
-# Runtime dependencies of the API. Single source for the Docker image (docker/Dockerfile) and
-# the Render deployment (requirements-render.txt, which includes this file).
+# Runtime dependencies of the API Docker image (docker/Dockerfile), also included by
+# requirements-render.txt for non-container installs.
 # Versions must match requirements.txt.
 fastapi==0.143.2
 uvicorn[standard]==0.54.0
 httpx==0.28.1
+httpx2==2.14.0
 google-genai==3.0.0
 mlflow==3.16.1
 scikit-learn==1.7.2
