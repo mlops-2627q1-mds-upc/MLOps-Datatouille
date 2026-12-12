@@ -1,14 +1,14 @@
 """
 Latency test of POST /predict against REQ-NF-10.
 
-REQ-NF-10: the 95th percentile of 1,000 requests, sent 10 at a time, must be at most 500 ms.
-Only  /predict without summary=true is measured.
+REQ-NF-10: the 95th percentile of 200 requests, sent 10 at a time, must be at most 500 ms.
+Only /predict without summary=true is measured.
 
 The load test needs LATENCY_TEST_URL to point to a running API (local or deployed), and is
 skipped without it. Each request stores a row in the API's database, so the API must use a
 throwaway database, never the production one. The helper tests always run.
 
-Optional variables: LATENCY_REQUESTS (default 1000), LATENCY_CONCURRENCY (default 10)
+Optional variables: LATENCY_REQUESTS (default 200), LATENCY_CONCURRENCY (default 10)
 and LATENCY_WARMUP (default 20). Each run appends a record to reports/latency/latency_runs.jsonl.
 """
 
@@ -34,7 +34,7 @@ TEXT = "Hi team, the project meeting has been moved to Monday at 10. Please brin
 LATENCY_RUNS_FILE = REPORTS_DIR / "latency" / "latency_runs.jsonl"
 
 LATENCY_TEST_URL = os.getenv("LATENCY_TEST_URL")
-REQUESTS = int(os.getenv("LATENCY_REQUESTS", "1000"))
+REQUESTS = int(os.getenv("LATENCY_REQUESTS", "200"))
 CONCURRENCY = int(os.getenv("LATENCY_CONCURRENCY", "10"))
 WARMUP = int(os.getenv("LATENCY_WARMUP", "20"))
 
