@@ -718,7 +718,7 @@ curl -X POST "https://mlops-datatouille-api-latest.onrender.com/predict?summary=
 
 ### Deploying a new version
 
-CI does not deploy to Render (EDN-011). Merging a PR from `dev` to `main` runs the CI checks and publishes the API image to GHCR (see [section 10](#10-ci)). A team member then deploys by hand:
+CI does not deploy to Render (EDN-012). Merging a PR from `dev` to `main` runs the CI checks and publishes the API image to GHCR (see [section 10](#10-ci)). A team member then deploys by hand:
 
 1. Wait for the `Docker Image` workflow on `main` to finish. Then, in the Render dashboard, open the service and select *Manual Deploy* → *Deploy latest reference*.
 2. Check the logs of the service in the Render dashboard. The deployment is ready when they show `Loaded model ...`, `Prediction database (PostgreSQL) ready` and `Application startup complete`.
@@ -754,7 +754,7 @@ mypy src            # config in [tool.mypy] in pyproject.toml
 
 ## 10. CI
 
-CI and CD run in three workflows under `.github/workflows/`, plus Dependabot. The checks depend on the merge level (EDN-003). The design choices are in EDN-009 and EDN-011.
+CI and CD run in three workflows under `.github/workflows/`, plus Dependabot. The checks depend on the merge level (EDN-003). The design choices are in EDN-012 and EDN-013.
 
 | Workflow / file | Job | Trigger | Merge level | Runs |
 |---|---|---|---|---|

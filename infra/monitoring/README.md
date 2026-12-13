@@ -86,7 +86,7 @@ that change the monitoring code, and publishes it to
 `ghcr.io/<org>/<repo>-monitor` (`latest` and `sha-<short>`) when they reach `main`. The compose
 file still builds the image from the repository; to use the published one, replace its `build:`
 section by `image: ghcr.io/<org>/<repo>-monitor:latest` (the package must be public, as in
-EDN-009).
+EDN-013).
 
 ## One-off check without Docker
 
