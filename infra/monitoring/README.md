@@ -41,7 +41,7 @@ Thresholds and sizes are in `src/monitoring/settings.py` and can be overridden i
    cp env.example .env        # set DATABASE_URL and GRAFANA_ADMIN_PASSWORD
    docker compose up --build
    ```
-3. Start the API so that Prometheus can scrape it. The default configuration, `prometheus.yml`, scrapes the public deployment on Render, so no local API is needed. To scrape an API running on the host instead, set `PROMETHEUS_CONFIG=./prometheus.local.yml`, which points Prometheus at port 8080 of the host (`docker compose -f docker/compose.yaml up`).
+3. Prometheus scrapes the API address set in its configuration file. The default configuration, `prometheus.yml`, scrapes the public deployment on Render, so no local API is needed. To scrape an API running on the host instead, set `PROMETHEUS_CONFIG=./prometheus.local.yml`, which points Prometheus at port 8080 of the host (`docker compose -f docker/compose.yaml up`).
 4. Open Grafana at http://localhost:3000. The dashboard "IMAP: API and model monitoring" is
    provisioned automatically.
 
