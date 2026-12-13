@@ -4,7 +4,7 @@ Prometheus + Grafana for the API resources, and a monitoring job (`src/monitorin
 the model with Alibi Detect and the user feedback.
 
 ```
-API (:8080/metrics) ──┐
+API (/metrics)  ──────┐
                       ├─> Prometheus (:9090) ─> Grafana (:3000)
 monitor (:8001) ──────┘
    ^ reads PostgreSQL (predictions + feedback), read-only
@@ -41,9 +41,7 @@ Thresholds and sizes are in `src/monitoring/settings.py` and can be overridden i
    cp env.example .env        # set DATABASE_URL and GRAFANA_ADMIN_PASSWORD
    docker compose up --build
    ```
-3. Start the API so that Prometheus can scrape it. By default Prometheus looks for it on
-   port 8080 of the host (`docker compose -f docker/compose.yaml up`). Edit `prometheus.yml`
-   to scrape another address, such as the public deployment.
+3. Start the API so that Prometheus can scrape it. The default configuration, `prometheus.yml`, scrapes the public deployment on Render, so no local API is needed. To scrape an API running on the host instead, set `PROMETHEUS_CONFIG=./prometheus.local.yml`, which points Prometheus at port 8080 of the host (`docker compose -f docker/compose.yaml up`).
 4. Open Grafana at http://localhost:3000. The dashboard "IMAP: API and model monitoring" is
    provisioned automatically.
 
@@ -70,7 +68,7 @@ PostgreSQL), and Grafana is opened through the VPN.
    GRAFANA_ADMIN_PASSWORD=<strong password>
    GRAFANA_BIND_ADDRESS=<address of the VPN interface, from `ip -br addr`>
    GRAFANA_BIND_PORT=<port>
-   PROMETHEUS_CONFIG=./prometheus.render.yml
+   PROMETHEUS_CONFIG=./prometheus.yml
    ```
 5. `docker compose up -d --build`, then open `http://<GRAFANA_BIND_ADDRESS>:<GRAFANA_BIND_PORT>` from a machine
    on the VPN.
@@ -80,7 +78,7 @@ Notes:
   is not acceptable, keep `GRAFANA_BIND_ADDRESS=127.0.0.1` and use `ssh -L 3000:localhost:3000`.
 * Prometheus (port 9090) has no authentication and is only published on `127.0.0.1`.
 * Scraping keeps the free Render service awake, and the API panels have gaps while it starts.
-  See `prometheus.render.yml`.
+  See `prometheus.yml`.
 * The VM must also allow the chosen port (3000) from the VPN, which Docker does not manage.
 
 The CI workflow `.github/workflows/docker-image-monitor.yml` builds this image on pull requests
