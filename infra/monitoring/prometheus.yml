@@ -1,7 +1,7 @@
 # Prometheus configuration for a stack that is not on the same machine as the API: it scrapes
-# the public deployment on Render. Select it with PROMETHEUS_CONFIG=./prometheus.render.yml.
+# the public deployment on Render.
 #
-# The scrape interval is 60 s, not 15 s: the free tier of Render suspends idle services, and
+# The scrape interval is 30 s, not 15 s: the free tier of Render suspends idle services, and
 # every scrape counts as traffic that keeps the service awake. While it is suspended or starting
 # (about a minute), the target is DOWN and the API panels show gaps.
 global:

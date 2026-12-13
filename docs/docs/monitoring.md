@@ -1,6 +1,6 @@
 # Monitoring of the ML component
 
-Decision record: `../edn/EDN-010-monitoring-prometheus-grafana-alibi.md`. Stack setup and server deployment: `infra/monitoring/README.md`.
+Decision record: `../edn/EDN-014-monitoring-prometheus-grafana-alibi.md`. Stack setup and server deployment: `infra/monitoring/README.md`.
 
 ## 1. Overview
 

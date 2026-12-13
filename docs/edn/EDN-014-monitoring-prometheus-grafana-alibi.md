@@ -4,7 +4,7 @@
 
 **Activity / Topic (optional):** Monitoring of the API resources (Prometheus + Grafana) and of the model (Alibi Detect drift + feedback performance)
 
-**Decision Participants:** Joel Delgado (approved scope and the use of `infra/monitoring/`). Add the other team members if they reviewed it.
+**Decision Participants:** Joel Delgado.
 
 **Decision:** Monitor the system with three pieces, all runnable with one `docker compose up` from `infra/monitoring/`:
 

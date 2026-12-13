@@ -1,6 +1,6 @@
 name: Docker Image (monitor)
 
-# Same flow as docker-image.yml (EDN-009) for the monitoring job: pull requests only build the
+# Same flow as docker-image.yml (EDN-013) for the monitoring job: pull requests only build the
 # image, a push to main (a merged PR from dev) also publishes it to GHCR. The paths are exactly
 # the files that go into the image (infra/monitoring/Dockerfile), on both triggers, so `latest`
 # only moves when the monitoring code changes.
