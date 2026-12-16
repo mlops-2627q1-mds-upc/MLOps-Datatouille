@@ -23,7 +23,7 @@ requires-python = ">=3.12"
 
 [project.optional-dependencies]
 dev = [
-  "ruff>=0.16",
+  "ruff>=0.17.7",
   "mypy>=2.0",
 ]
 
