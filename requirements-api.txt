@@ -2,7 +2,7 @@
 # requirements-render.txt for non-container installs.
 # Versions must match requirements.txt.
 fastapi==0.143.2
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.56.0
 httpx==0.28.1
 httpx2==2.14.0
 google-genai==3.8.0
